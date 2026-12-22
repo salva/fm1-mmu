@@ -18,8 +18,9 @@ virtual byte   = 0x01d00000 + 128*i + offset   (0 <= offset < 128)
 Set the limit before setting `HMEM.CON` (`0x01ee0300`) to 1. See
 [remap.c](monitor/remap.c) for ordering and restoration. **Do not assume
 rewriting an entry and cycling CON invalidates previous mappings.**
-Bit 12 is required in the formats tested. No claim about bits 13–15
-in combination with bit 12, or untested targets outside SRAM.
+Bit 12 is required in the formats tested. See the [subsequent attribute
+tests](MMU.md#do-entries-carry-read-only-or-execute-permissions) for bits
+13–15 in combination with bit 12.
 
 | Test | Observation |
 |---|---|

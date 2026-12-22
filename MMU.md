@@ -84,7 +84,7 @@ The **working entry format** for SRAM is:
 |---|---|
 | 11:0 | Frame number relative to `0x01C00000`, in units of 128 bytes. The encoding spans 4,096 frames; not all are free or individually tested. |
 | 12 | Working valid bit, mask `0x1000`. An entry with this bit set worked. The same frame with no flag, or only bit 13, 14 or 15, caused a CPU0 MMU read fault. |
-| 15:13 | Unknown. Keep zero in the demonstrated format. Testing these alone does not establish their meaning with bit 12 set. |
+| 15:13 | All eight combinations with bit 12 set allowed CPU0 data reads and writes. None enabled instruction fetch. Other effects are unknown. |
 
 For a **fresh lookup** of a valid entry `E`, the model predicts:
 
@@ -114,6 +114,49 @@ aligned word starts at `+128`: the offset wraps to zero and the hardware
 uses **the next table entry**, not the next physical frame. Swapping the
 entries and refreshing the translations reverses the order without moving
 the two buffers. This is the basis of the A → B → A test below.
+
+### Do entries carry read-only or execute permissions?
+
+**No usable RO or X encoding was found with `CON=1`.** The attribute
+number below is `entry >> 13`. Bit 12 stayed set. The data tests held
+the physical frame at `0xA20` (`0x01C51000`); the fetch tests mapped
+the frame containing a small compiled function instead.
+
+| Bits 15:13 | Data entry | Read | Write | Virtual call |
+|---|---|---|---|---|
+| 000 | `1A20` | yes | yes | fetch fault |
+| 001 | `3A20` | yes | yes | fetch fault |
+| 010 | `5A20` | yes | yes | fetch fault |
+| 011 | `7A20` | yes | yes | fetch fault |
+| 100 | `9A20` | yes | yes | fetch fault |
+| 101 | `BA20` | yes | yes | fetch fault |
+| 110 | `DA20` | yes | yes | fetch fault |
+| 111 | `FA20` | yes | yes | fetch fault |
+
+[flags.c](monitor/flags.c) used a different virtual page for each case
+(544–551 for reads, 552–559 for writes). It checked all 32 words before
+any store, then verified the marker at byte offset 44 both virtually and
+directly, and checked every other physical word. The entry remained
+unchanged in memory after each test: no visible accessed or dirty bit
+update. A preliminary run varying the frame from `0xA20` to `0xA27`
+gave the same result. This does not establish that the upper bits are
+available for software metadata in other modes or on other bus masters.
+
+[fetch.c](monitor/fetch.c) first called a four-byte add-and-return
+function directly in SRAM. It checked the same instruction word through
+the virtual mapping and verified that the monitor's RAM program-counter
+range included the virtual target before calling it. All eight attempts
+reported `DBG_MSG=0x00080000` (CPU0 instruction bus invalid), **not**
+`0x1000` (PC range violation) or `0x80` (MMU data read fault). Retained
+PCs were target + 2. That does not prove any instruction retired.
+Repeating attributes 0 and 7 with both neighboring pages mapped and
+the PC range extended through the next page produced the same error.
+All ten exceptions reset back to the monitor (counts 10–19).
+
+The simplest explanation is that CPU0 data accesses can use HMEM but
+instruction fetches cannot reach this window in the tested configuration.
+That differs from a per-page execute-disable flag: no setting made the
+same virtual code callable. Other control modes remain untested.
 
 ## 3. Registers and table size
 
@@ -264,6 +307,16 @@ not evidence of a permanently defective page. The next discriminating
 test is to preserve the compact load loop and trace its returned words
 independently of its comparison and counting code.
 
+**Can instrumentation change cache behavior?** Yes. Accessing additional
+virtual pages could evict translations without explicitly invalidating
+them. Here, the extra virtual reread happens only *after* a mismatch,
+so it cannot directly prevent the first one. Disassembly shows that the
+instrumented build also adds four stack accesses between `cli` and `sti`
+where the compact build has none, and moves the `frame` routine from
+`0x01C201EE` to `0x01C2025E`. Those stack accesses are direct SRAM,
+not HMEM page touches. The changed timing and instruction layout make
+the builds different experiments; neither proves a TLB invalidation.
+
 ## 6. Faults and recovery
 
 An out-of-range access and an invalid entry did **not** give the same
@@ -315,6 +368,8 @@ Use the [monitor directory](monitor/) on the matching lab firmware:
 python3 lab.py info          # check device and idle state
 python3 lab.py hmem.c        # CON, PAGE_END, DBG_MSG
 python3 verify_map.py        # checked A/B swaps and boot-region checksum
+python3 flags.py --group 1 read 0 1 2 3 4 5 6 7
+python3 flags.py --group 1 write 0 1 2 3 4 5 6 7
 python3 lab.py sweep.c       # detailed read sweep
 python3 compare_sweeps.py    # deliberately reproduces the discrepancy; exits 1 on mismatch
 ```
@@ -326,12 +381,22 @@ and `DBG_MSG`. The detailed build adds expected, actual, reread, direct
 word, entry and last bad index. The test suite is specific to the monitor
 memory layout. No bootloader modification is needed.
 
+To reproduce a single fetch trial from `monitor/`, select `ATTR` 0–7
+and `PAD` 0 or 1. Expect a disconnect, nonzero exit and automatic
+reconnection; compare the retained count against the previous record.
+
+```sh
+python3 lab.py crash
+printf '#define ATTR 7\n#define PAD 1\n#include "fetch.c"\n' > build/x.c
+python3 lab.py --acl build/x.c
+```
+
 ## 8. What is still unknown
 
 | Question | What the current evidence permits |
 |---|---|
 | Is there an explicit invalidate command? | None demonstrated. A control toggle alone was insufficient. |
-| Can CPU1, DMA or the instruction unit use this window? | Only CPU0 aligned data loads and stores are demonstrated. Separate fault labels are not a functional test. |
+| Can CPU1 or DMA use this window? | Untested. CPU0 instruction fetch failed for all eight upper-bit settings. |
 | Can existing direct SRAM pointers be redirected? | The tested direct pointer stayed fixed. The proven mechanism is a separate virtual window. |
 | What do the higher entry bits do? | No established permission, cache, external-memory or execute attributes. |
 | Can a fault be resumed, or can tasks have separate address spaces? | No demonstrated retry mechanism, address-space identifier, context switch or per-task isolation. |
