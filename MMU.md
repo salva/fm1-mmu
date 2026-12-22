@@ -217,6 +217,40 @@ three `(mask, reads, stores)` triples, trial count, errors, `DBG_MSG`,
 restored CPU0 enable and restoration error. Two words mean the probe
 declined to run because the starting state differed.
 
+### Can a write range cover virtual pages?
+
+**Yes, but the store reached SRAM even when the range fired.** The
+SDK's `cpu/wl82/debug.c:914` uses inclusive low/high bounds and a
+per-core enable mask for eight ranges. The monitor occupies slots 0–2.
+[This probe](monitor/range_window.c) uses CPU0 slot 7 (`WR_LIMIT7_L`
+`0x01EEE2DC`, `WR_LIMIT7_H` `0x01EEE29C`, bit 7 of `0x01EEE348`).
+It verifies both bounds and mask `0x87` before issuing the store.
+
+Pages 4095, 4096 and 4097 all map to `0x01C52000` via entry `0x1A40`.
+Each trial reads then writes one word at offset 4 via the selected address.
+All reads succeeded. The table shows CPU0 write-limit exceptions
+(`DBG_MSG=0x2000`), not rejected stores.
+
+| Inclusive range | Direct SRAM | VPN 4095 | VPN 4096 | VPN 4097 |
+|---|---|---|---|---|
+| `01D00000–01DFFFFF` (whole virtual window) | — | fault | fault | fault |
+| `01D80000–01D8007F` (one virtual page) | — | — | fault | — |
+| `01C52000–01C5207F` (physical frame) | fault | fault | fault | fault |
+
+This is consistent with matching both the requested and translated
+addresses. In all eight exception cases, after automatic reset, the
+[host driver](monitor/range_window.py) read the **new** word `3377BB22`
+instead of `55AA7711`, with both sentinels and the pre-store stage marker
+intact (crash counts 27–34). That rules out using these ranges as
+preventive RO protection for these stores. It does not time the commit
+relative to exception entry. Dirty notification may still work if a
+handler can identify the changed page and resume without replaying the
+store. With one slot per clean region, fragmentation also matters.
+
+Run `python3 range_window.py --acl` from `monitor/` for the 12 trials.
+Expect resets; fault trials leave markers in scratch SRAM. The host
+checks each new fault and reports retained data for comparison.
+
 ## 3. Registers and table size
 
 The relevant registers are 32-bit memory-mapped words in the WL82 CPU
