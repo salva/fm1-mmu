@@ -312,14 +312,17 @@ page and zero for absent pages. Each page has a separate 128-byte
 backing buffer. Keep the handler, stack, metadata and buffers in direct
 SRAM. This arrangement demonstrates replacement without adding capacity.
 
-| Event | Handler action | Resume at |
-|---|---|---|
-| Missing load | Evict, copy in, map, arm a write range on the clean page | Load instruction |
-| Missing store | Evict, copy in, map, mark dirty | Store instruction |
-| First store to a clean page | Confirm the committed value, mark dirty, disarm the range | Saved `RETI`; **do not repeat the store** |
+On either kind of miss, **disarm the old page's write range first**,
+even if the page is clean. A range covering the physical frame can
+otherwise report the handler's own copy as a `0x2000` write. Invalidate
+the old entry, write back the frame only if dirty, then copy in the
+requested page and install its mapping with an active table store.
 
-On eviction, disarm the range and invalidate the old entry. Copy a
-dirty frame back before reusing it. Clean pages need no writeback.
+| Event | Handler action before returning | Resume at |
+|---|---|---|
+| Missing load | Arm a write range on the newly mapped clean page | Load instruction |
+| Missing store | Mark the new page dirty and leave the range disarmed | Store instruction |
+| First store to a clean page | Confirm the committed value, mark dirty, disarm the range | Saved `RETI`; **do not repeat the store** |
 
 This works for controlled data accessors. Transparent paging of arbitrary
 compiled code would also require reconstructing lost operands and

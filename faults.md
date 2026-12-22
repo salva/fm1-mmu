@@ -176,9 +176,12 @@ absent -- store miss --> copy in, mark dirty, retry store --> dirty
 clean  -- first store --> mark dirty, disarm, no retry    --> dirty
 ```
 
-Evicting a clean page just removes its mapping. Evicting a dirty page
-also saves the frame before reuse. In both cases the old page becomes
-absent. Here is how the probe implements those transitions:
+When a page is resident, `evict()` first calls `watch(4)` to disable
+slot 7 while preserving slots 0–2. It then clears the old entry,
+synchronizes and saves the frame only if dirty. The range stays off
+through copy-in. This matters even for clean pages: although the probe
+watches a virtual page, a [physical-frame range](mapping.md#can-a-write-range-cover-virtual-pages)
+could also match the handler's direct SRAM writes and raise `0x2000`.
 
 [pager.c](monitor/pager.c) maps four 128-byte pages starting at
 `0x01D34000` onto **one** frame at `0x01C52000`. A separate SRAM array
