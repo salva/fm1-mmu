@@ -10,7 +10,7 @@
 #ifndef JOB
 #define JOB 0
 #endif
-_Static_assert((MODE & ~0x30u) == 1 && JOB <= 6, "test settings");
+_Static_assert((MODE & ~0x30u) == 1 && JOB <= 7, "test settings");
 #define REG(a) (*(volatile uint32_t *)(a))
 #define SYNC() __asm__ volatile("csync" ::: "memory")
 #define C1 REG(0x01eee004)
@@ -51,6 +51,10 @@ static void measure_worker(void)
 }
 #endif
 
+#if JOB == 7
+#include "isa_peer.h"
+#endif
+
 void __attribute__((noreturn, used)) fm1_cpu1_main(void)
 {
     ready = FM1_FLASH_CORE() + 1;
@@ -59,7 +63,9 @@ void __attribute__((noreturn, used)) fm1_cpu1_main(void)
         unsigned cmd = request;
         if (cmd == done) continue;
         SYNC();
-#if JOB == 5
+#if JOB == 7
+        worker(cmd);
+#elif JOB == 5
         measure_worker();
 #elif JOB == 6
         result = REG(lookup);
@@ -189,7 +195,9 @@ PROBE {
     SYNC();
     out[0] = ready; out[1] = C1;
     if (!running || DBG || JOB == 0) goto finish;
-#if JOB == 5
+#if JOB == 7
+    peer_tests(out);
+#elif JOB == 5
     if (!send(5)) goto finish;
 #elif JOB == 6
     banks(out);

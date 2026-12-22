@@ -21,6 +21,12 @@ def sample(i, reg):
 
 
 def cases():
+    for op in (0x1c00, 0xdc00):
+        yield f"alu{op:x}", ("r0 = 11\nr1 = 0\n" + words(op) +
+                              "r1 += 1\n" + put(0, "r0") + put(1, "r1"))
+    for b in range(2):
+        yield f"inner{b}", (f"r1 = {b}\nr2 = 0\n" + words(0xe831, 0) +
+                            "r2 += 1\n" + put(0, "r2"))
     for bit in (0, 1):
         body = ""
         for i, flags in enumerate((0, 2, 13, 15)):
@@ -150,5 +156,9 @@ if __name__ == '__main__':
     suite = {name: compile_case(body) for name, body in cases()}
     suite.update({name: trap_source(insn, setup) for name, insn, setup in traps()})
     for name in sys.argv[1:]:
-        if name != '--build':
+        if name in ('peer', 'recursive'):
+            last = 2004 if name == 'recursive' else 2003
+            execute(name, f'#define JOB 7\n#define LAST_LOCK {last}\n#include "cpu1.c"\n',
+                    dual=True, offline='--build' in sys.argv)
+        elif name != '--build':
             execute(name, suite[name], offline='--build' in sys.argv)

@@ -92,3 +92,88 @@ delivery. For lock ownership, separate recursive acquisition from
 non-owner release and use a peer progress marker. For ordering, keep
 handshake fences outside the measured store/load pair; absence of a
 weak outcome in finite trials cannot prove a barrier guarantee.
+
+## After reconnect: 64 more captures
+
+[Raw records](monitor/isa-resume.jsonl). The boot CRC matched before
+and after. The power cycle left no valid retained crash record.
+From `monitor/`, with `FM1_BSP` pointing to the Felucca BSP:
+
+```sh
+python3 isa_cases.py special unaligned btbclr pairalu
+python3 isa_cases.py mul{e970,e9f0,ec70}{0,1} ve53{8,9,a,b,c,d}_{4,14} bff{04,0e,24,2e,44,4e} fff{44,45,46,47,4e}
+python3 isa_cases.py {ifif,ifrep,repif,reprep}{0,1}{0,1}
+python3 isa_cases.py peer
+# Before each independent CPU1 run, use lab.py watchdog.c --acl and
+# confirm "Monitor ready" (the deliberate disconnect returns status 1).
+python3 isa_cases.py recursive
+# Repeat recursive after another watchdog restart.
+python3 isa_cases.py mode{0..7} alu1c00 aludc00 inner0 inner1
+```
+
+### Vector 1
+
+The temporary handler records site, hits, EMU_MSG, saved RETI minus
+site, r0..r5, a DSP register, two scratch words, final DBG_MSG,
+EMU_MSG and vector mismatch. Without a hit the snapshot is empty.
+The handler redirects to the landing pad after a run of increments.
+The +1 unaligned load delivered cause 1 with the aligned word already
+in r0. `btbclr` gave cause 2. Both saved site+16.
+
+All six `mem2.hh.i` forms (aligned distinct pointers, zero strides),
+12 unnamed vector compares (selectors 4 and 14), six unnamed integer
+branches and five floating branches gave **one illegal instruction
+exception**, EMU_MSG 2. The 4/6-byte instructions saved site+18/+20
+respectively, with seven increments completed. All 29 returned with
+both causes clear and the vector restored. This identifies the trap
+under application handling, not the cause of every historical reset.
+
+### Blocks and issue
+
+The suffix gives inputs a,b; outputs count three successive increments.
+`inner0/1` confirm the standalone b==0 predicate. For the precise
+openers in `cases()` (halfwords in hex):
+
+| Case | Openers | Counts |
+|---|---|---|
+| ifif | e830 4000, e831 0000 | `a==0, 1, 1` regardless of b |
+| ifrep | e830 4000, 8200 | `3,1,1` if a=0, else `2,1,1` |
+| repif | 8120, e831 0000 | `2,1,1` if b=0, else `0,1,1` |
+| reprep | 8120, 8200 | `4,2,1` |
+
+These are not ordinary structured nesting rules. The two ALU words
+`1c00 8119` take `(11,0)` to `(22,1)`; `dc00 8119` gives `(22,0)`.
+The separate `pairalu` vector check saw no exception. This does not
+generalize to all slot-B operations.
+
+### Mode and register controls
+
+The GPR-save version succeeded. In words 0–6 and 8–14, generic
+sr4, cnum, uspn, sspn, icfgn and icfgs read zero and icfg read
+`043f0500` throughout. Word 7 was 5 for nop, 0..3 for `callns r0..r3`
+(rets, reti, retx, rete respectively), 0 for rtss, 1 for rtns and 5
+for gotoss 0. Target 4 (named GPR) was never selected. Zero displacement
+cannot distinguish fall-through from a taken transfer. No evidence
+here identifies a hidden privilege transition or the role of sr4.
+
+### CPU1
+
+[Worker](monitor/isa_peer.h) uses job 7 of the existing startup and
+restoration harness. Words 2–3 report CNUM 0 and 1; CPU1 completed
+128 consecutive WFE instructions without an explicit peer event.
+No inference about event consumption follows. Words 4–5 count both-zero
+observations in 1,000 SRAM store/load exchanges per variant: zero
+with and without an intervening `csync` in each run. CPU0 publishes
+the request first and CPU1 synchronizes on receipt, so this is not
+a proof of ordering.
+
+Words 6–8 encode complete (4), early completion (2), and observed
+marker (1). CPU0 changes 1 to 0 before its `lockclr` after a
+48,000-tick window unless CPU1 already completed. With CPU0 holding
+the lock, CPU1's `lockset` waits (4); adding a CPU1 `lockclr` before
+acquisition lets it finish early and see 1 (7). An initial CPU0 double
+acquire disconnected without a result. Moving both acquisitions to
+CPU1 allows CPU0 to observe the first acquisition and issue the release.
+The second acquisition waits (4). Both independent recursive runs
+returned `4,7,4`, command 2004 complete and no restoration errors.
+Use balanced nonrecursive locking; hardware did not enforce ownership.
