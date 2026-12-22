@@ -42,7 +42,7 @@ suggested testing bit 0. No CPU-specific enable instruction was needed.
 
 | WL82 register | Evidence and interpretation |
 |---|---|
-| `HMEM.CON` `0x01EE0300` | 1 enables mapping. `0x11` permits [active table writes that refresh both CPU0 translation caches](MMU.md#how-to-refresh-both-paths). |
+| `HMEM.CON` `0x01EE0300` | Bit 0 enables mapping. Bits 4 and 5 permit [active table writes by CPU0 and CPU1 respectively](MMU.md#two-cores-one-table). |
 | `HMEM.PAGE_END` `0x01EE0304` | Header: “page number - 1”. No adjacent table base field declared. |
 | `C0_CON` / `C1_CON` `0x01EEE000/4` | Bits 1 and 3 participate in holding/releasing a core (`cpu/wl82/debug.c:466–470`, Felucca `chip/fm1_cpu1.h:250–251`). No evidence for translation control. |
 | `CACHE_CON` `0x01EEE008` | Cache operations; no identified translation bit. |
@@ -117,5 +117,5 @@ The idle monitor reported zero control, page limit and fault status.
 The [A → B → A trials](bench.md) changed the backing storage at a fixed
 address. [CPU0 instruction fetch failed across all eight attribute settings](MMU.md#do-entries-carry-read-only-or-execute-permissions).
 The [DCP copy engine](MMU.md#hardware-copies-across-page-boundaries) translated
-both source and destination across page boundaries. CPU1 and other DMA
-engines remain open.
+both source and destination across page boundaries. [CPU1](MMU.md#two-cores-one-table)
+also translates data addresses. Other DMA engines remain open.

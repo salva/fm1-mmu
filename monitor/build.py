@@ -41,9 +41,12 @@ def section(elf, name):
     return dest.read_bytes()
 
 
-def experiment(source):
+def experiment(source, *, cpu1=False):
     OUT.mkdir(exist_ok=True)
-    elf, _ = link("test", HERE / "probe.ld", [compile_obj(source, "test")], "probe", 0x01c20000)
+    objects = [compile_obj(source, "test")]
+    if cpu1:
+        objects.append(compile_obj(BSP / "chip/fm1_cpu1.S", "cpu1_entry"))
+    elf, _ = link("test", HERE / "probe.ld", objects, "probe", 0x01c20000)
     data = section(elf, ".probe")
     if not 4 <= len(data) <= 131072:
         raise ValueError("invalid experiment size")

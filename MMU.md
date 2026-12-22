@@ -1,6 +1,6 @@
 # How the FM-1 memory management unit works
 
-**JieLi AC791N / WL82 · CPU0 and DCP · bench revision 2026-12-22**
+**JieLi AC791N / WL82 · CPU0, CPU1 and DCP · bench revision 2026-12-22**
 
 The FM-1 can make two scattered pieces of internal SRAM look contiguous
 to a program. It can also make two pointers refer to the same storage.
@@ -18,9 +18,10 @@ enable active table writes and store a halfword to an in-range entry.
 This is an experimental reference, based on one instrument running
 [MMU Lab 0.1.1](monitor/README.md), not a vendor specification. “Observed”
 means measured on that instrument. The model below explains those results;
-it does not assume the same behavior for instruction fetches, CPU1 or
-all peripherals. The [DCP copy engine](#hardware-copies-across-page-boundaries)
-also translates addresses, but can disagree with CPU0 after a table edit.
+it does not assume the same behavior for instruction fetches or all
+peripherals. [CPU1](#two-cores-one-table) and the
+[DCP copy engine](#hardware-copies-across-page-boundaries) also translate
+addresses, but can disagree with CPU0 after a table edit.
 
 ## 1. Three things to keep separate
 
@@ -196,7 +197,7 @@ checks the header layout with the pi32v2 compiler.
 
 | Address | SDK field | Behavior |
 |---|---|---|
-| `0x01EE0300` | `JL_HMEM->CON` | Bit 0 enables translation. Bit 4 permits CPU0 active table writes. Bit 5 retains writes but its purpose is unknown. |
+| `0x01EE0300` | `JL_HMEM->CON` | Bit 0 enables translation. Bits 4 and 5 permit active table writes by CPU0 and CPU1 respectively. |
 | `0x01EE0304` | `JL_HMEM->PAGE_END` | Inclusive highest virtual page index. Bits 0–12 retained writes; other bits read back zero in the [37 limit tests](monitor/README.md#monitor-011--hmem-measurements). |
 | `0x01EEE244` | `corex2(0)->DBG_MSG` | Latched fault status. Read before clearing or reinitializing the debug hardware. |
 | `0x01EEE340` | `corex2(0)->DBG_EN` | Debug enables, not the translation switch. The monitor reported `0x003F0030`. |
@@ -363,7 +364,54 @@ refreshed either path. Bit 5 did not change the tested CPU0 capacity,
 replacement or live-edit results. Readback cannot exclude write-only
 commands or effects on other masters. The SDK uses `C0_CON`/`C1_CON`
 bits 1 and 3 for core control, not as documented TLB controls; these
-experiments changed only HMEM registers and scratch RAM.
+control-pulse experiments changed only HMEM registers and scratch RAM.
+
+### Two cores, one table
+
+The permission is attached to the **writer of the table**, not to the
+frame selected by the entry. This explains why bit 5 made no difference
+to CPU0's data access tests.
+
+| `CON` | CPU0 can write active entries | CPU1 can write active entries |
+|---|---|---|
+| `0x01` | No | No |
+| `0x11` | Yes | No |
+| `0x21` | No | Yes |
+| `0x31` | Yes | Yes |
+
+CPU1 changed entry 712 from `0x1900` to `0x1B00`, read it back, then
+both processors used the new frame. With bit 5 clear, the CPU1 store
+produced `DBG_MSG=0x00040000` (CPU1 invalid write, bit 18), distinct from
+the CPU1 MMU write exception (bit 8). CPU0's equivalent illegal direct
+table store raises bit 21. These controls do not make mapped data read-only.
+
+The [dual-core probe](monitor/cpu1.c) starts CPU1 using the BSP's ROM
+startup sequence and `fm1_cpu1.S` with private stacks in the experiment
+slot. A direct SRAM mailbox orders the accesses. The CPU1 readiness
+word is `CNUM+1`, observed as 2. The test restores the CPU1 entry word
+in SRAM, clock divider and PC limits after startup and holds CPU1 again
+before returning. No flash update is involved.
+
+To distinguish a shared lookup from a shared cached answer, one core
+first reads and writes virtual page 712 (`0x01D16400`) mapped to frame A.
+CPU0 changes the entry to B, either with `CON=0` (offline) or with the
+table active. Afterward CPU1 reads and writes the page, then CPU0 does
+the same. Direct inspection identifies both store destinations.
+
+| First access | Who changes the entry and how | CPU1 next read/write | CPU0 next read/write |
+|---|---|---|---|
+| CPU1 | CPU0 offline | A / A | B / B |
+| CPU0 | CPU0 offline | B / B | A / A |
+| CPU1 | CPU0 active (`0x11` during edit) | B / B | B / B |
+| CPU0 | CPU1 active (`0x21` or `0x31`) | B / B | B / B |
+
+In the first row CPU1 read `0xAA01` and wrote `0xC102` to A. CPU0 read
+`0xBB01` and wrote `0xC002` to B. Reversing the priming core reversed the
+destinations. An active write by either core refreshed the other core's
+tested mapping. This demonstrates **independent translation state with
+a common table**, not two independently programmable address spaces.
+It does not establish CPU1 cache capacity or the ordering of simultaneous
+table edits. The accesses here were serialized.
 
 ## 5. How the result was established
 
@@ -477,15 +525,49 @@ With both endpoints virtual, DCP copied the new source (`CAFE0000`) to
 the new destination. CPU0 still read `ACED0000` from the old source and
 its marker `12345678` landed in the old destination. Direct endpoint
 controls and all four modes agreed. Thus DCP did not reuse CPU0's stale
-translations. This leaves open a separate peripheral cache versus a
-fresh lookup on each transfer. Do not infer cross-master coherence from
-a successful CPU0 access.
+translations. The repeated-transfer test below also shows that the DCP
+path can retain its own stale answers.
 
 An earlier build sometimes sent the CPU0 store to the new destination.
 Changing address selection changed the generated code. The final driver
 checks that the four endpoint variants differ **only in one selector
 byte**. They agree on the stale CPU0 result. The cause of the earlier
 build sensitivity remains unresolved.
+
+#### DCP retains translations between descriptors
+
+[dcp_repeat.c](monitor/dcp_repeat.c) issues two four-byte copies with
+the same virtual endpoints. Initially the source selects A and the
+destination X. The first transfer writes `AA00` to X. Next, change A's
+contents to `AA01`, put `BB01` in B, clear both destinations, and repoint
+the table to B and Y. Which word appears where identifies **two** decisions:
+
+| Edit by CPU0 | X after second transfer | Y after second transfer |
+|---|---|---|
+| HMEM disabled | `AA01` | `0000` |
+| Active table write under `0x11` | `0000` | `BB01` |
+
+`AA01` is fresh data from the old frame, not the first payload replayed.
+These results held under all four enabled HMEM modes, both with and
+without returning the DCP control and descriptor registers to idle
+between requests. Returning to idle is not a chip reset.
+
+Extra transfers **before** the offline edit used different virtual pages
+aliasing the same physical buffers. With distances 1, 2, 3, 4, 8, 16 and
+32, direct-only copies never displaced either translation. Virtual
+sources alone displaced the source at four pages, never the destination.
+Virtual destinations alone displaced the destination at two, never the
+source. Varying both gave the following:
+
+| Other page pairs | Second copy |
+|---|---|
+| 1 | A → X |
+| 2 or 3 | A → Y |
+| 4, 8, 16 or 32 | B → Y |
+
+The intermediate A → Y result separates read from write state. These
+thresholds match CPU0's, but do not locate the cache in the DCP versus
+a shared peripheral port or prove an exact physical entry count.
 
 #### A completion flag is not proof of a table write
 
@@ -553,6 +635,7 @@ python3 lab.py hmem.c        # CON, PAGE_END, DBG_MSG
 python3 verify_map.py        # checked A/B swaps and boot-region checksum
 python3 verify_tlb.py        # 32 control, residency and replacement cases
 python3 verify_attributes.py # 147 CPU control, replacement and DCP cases
+python3 verify_dcp_cache.py  # 16 retention/refresh and 28 eviction cases
 python3 flags.py --group 1 read 0 1 2 3 4 5 6 7
 python3 flags.py --group 1 write 0 1 2 3 4 5 6 7
 python3 lab.py sweep.c       # detailed read sweep
@@ -565,6 +648,26 @@ seven output words are comparison count, mismatch count, first bad index
 and `DBG_MSG`. The detailed build adds expected, actual, reread, direct
 word, entry and last bad index. The test suite is specific to the monitor
 memory layout. No bootloader modification is needed.
+
+For CPU1 use [dual.py](monitor/dual.py), which also links the BSP startup
+assembly. Start each trial on a fresh boot: after holding CPU1, releasing
+it again did not reliably restart its entry code. `--reset` requests
+a watchdog reboot before uploading the worker. `--acl` renews local
+serial access after USB re-enumeration if needed.
+
+```sh
+python3 dual.py 1 1 --reset --acl     # CPU1 primes, CPU0 edits offline
+python3 dual.py 2 1 --reset --acl     # CPU0 primes, CPU0 edits offline
+python3 dual.py 4 1 --reset --acl     # CPU1 primes, CPU0 edits live
+python3 dual.py 3 0x21 --reset --acl  # CPU0 primes, CPU1 edits live
+```
+
+Job 0 checks startup and shutdown. Job 3 with `0x01` or `0x11` is a
+deliberate fault trial. The first negative tests left `DBG_EN` zero
+after the CPU1 fault handler ran. The probe now waits for watchdog
+recovery on a fault or failed restoration instead of returning to USB
+with changed guards. Expect a nonzero exit; check for a new crash count
+and `dbg=00040000`. The retained PC is in CPU1's worker.
 
 To reproduce a single fetch trial from `monitor/`, select `ATTR` 0–7
 and `PAD` 0 or 1. Expect a disconnect, nonzero exit and automatic
@@ -581,7 +684,7 @@ python3 lab.py --acl build/x.c
 | Question | What the current evidence permits |
 |---|---|
 | Is there a dedicated invalidate instruction? | Unknown. A store to the active table with `CON=0x11` refreshed both CPU0 paths. A control toggle alone was insufficient. |
-| Can CPU1 or DMA use this window? | DCP payload reads and writes work. CPU1 and other DMA engines remain untested. |
+| Which masters translate? | Both cores and DCP translate data. Other peripherals, CPU1 fetch and CPU1 cache capacity remain untested. |
 | Can existing direct SRAM pointers be redirected? | The tested direct pointer stayed fixed. The proven mechanism is a separate virtual window. |
 | What do the higher entry bits do? | No established permission, cache, external-memory or execute attributes. |
 | Can a fault be resumed, or can tasks have separate address spaces? | No demonstrated retry mechanism, address-space identifier, context switch or per-task isolation. |
