@@ -7,6 +7,10 @@ discrepancy. This page indexes the research and build tools.
 **Confirmed on hardware: CPU0 can read and write internal SRAM through a
 programmable virtual window at `0x01D00000`.** See [bench results](bench.md)
 for the table format, translation caching, recovery and limitations.
+
+The [one-frame demand pager](MMU.md#a-working-one-frame-pager) demonstrates
+CPU0 exception return, explicit retry, dirty notifications and eviction.
+Run `python3 verify_pager.py` from `monitor/` with the lab monitor attached.
 Run `python3 verify_map.py` in `monitor/` on the instrument running the
 [USB lab monitor](monitor/README.md). G1 itself uses the table space.
 

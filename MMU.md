@@ -242,10 +242,9 @@ addresses. In all eight exception cases, after automatic reset, the
 [host driver](monitor/range_window.py) read the **new** word `3377BB22`
 instead of `55AA7711`, with both sentinels and the pre-store stage marker
 intact (crash counts 27–34). That rules out using these ranges as
-preventive RO protection for these stores. It does not time the commit
-relative to exception entry. Dirty notification may still work if a
-handler can identify the changed page and resume without replaying the
-store. With one slot per clean region, fragmentation also matters.
+preventive RO protection for these stores. The [pager](#a-working-one-frame-pager)
+subsequently verified the new word inside the handler and resumed without
+replaying the store. With one slot per clean region, fragmentation matters.
 
 Run `python3 range_window.py --acl` from `monitor/` for the 12 trials.
 Expect resets; fault trials leave markers in scratch SRAM. The host
@@ -729,12 +728,92 @@ status bits, **not** the invalid-bus cases above. The peripheral ID
 registers do not establish that DMA uses the same translations. Hardware
 write-range guards, PC limits and stack limits are separate mechanisms.
 
-The monitor records an exception and **resets**, rather than repairing
+The default monitor handler records an exception and **resets**, rather than repairing
 the entry and retrying the instruction. Nine fault resets returned to the
 monitor. A deliberate stall also recovered via watchdog; the last crash
 count did not advance. A retained crash may therefore describe an earlier
 experiment. The reported PC can reflect deferred fault delivery; do not
 take it as the failing virtual address. See [recovery notes](bench.md#recovery).
+
+### Returning from an invalid page access
+
+**CPU0 can recover repeatedly, but `rti` does not automatically retry.**
+[retry.c](monitor/retry.c) temporarily replaces CPU0 exception vector 1
+in SRAM (`0x01C7FE04`). The [wrapper](monitor/fault_frame.h) saves
+`r0..r15`, `reti`, `rets` and `psr`; the C handler sees `reti` at
+`f[16]`. The probe enables interrupts for the access. The handler
+changes entry 1640 from `0x0A40` to `0x1A40` under `CON=0x11`, then
+acknowledges the exception. No reboot is involved in normal recovery.
+
+The test holds `0x01D33404` in `r0`. A two-byte load or store is
+followed by `csync` and NOPs. In the verified build the instruction
+was at `0x01C20188`, the following instruction at `0x01C2018A` and
+saved `reti` at **`0x01C20198`** in all four cases. The handler saw
+the initial physical word `0x12345678` every time.
+
+| Invalid access | `DBG_MSG` | Keep `reti` | Set `reti` to the access label |
+|---|---|---|---|
+| `r2 = [r0]` | `0x80` | `r2` was zero, not the preloaded sentinel | returned `0x12345678` |
+| `[r0] = r1` | `0x200` | physical word unchanged | physical word became `0x76543210` |
+
+This directly tests a **store first** with bit 12 clear. Unlike a range
+notification, this invalid store did not commit to the target frame.
+The offset of 16 bytes is an observation, **not a rule for subtracting
+from `reti`**. The accessors preserve the effective address and operands
+and provide a known retry site. No general fault-address register, precise
+instruction boundary or rollback of subsequent instructions is established.
+
+### Rearming the exception
+
+Clearing just `DBG_MSG` made it read zero, but `DBG_CON` bit 21 stayed
+set. A second invalid access latched its status without reaching our
+handler. A retained SRAM log distinguished this from a second handler
+entry. A watchdog recovered those development trials. The SDK's
+`cpu/wl82/debug.c:debug_msg_clear()` requests bits 17 and 18. Testing
+both, then each separately, showed **bit 18 alone sufficed** for the
+CPU0 read case; bit 17 alone did not. The working sequence with the
+debug register lock initially closed is:
+
+1. Write `0xE7` to `DBG_WR_EN` (`0x01EEE240`) to unlock.
+2. OR `0x40000` into `DBG_CON` (`0x01EEE344`), `csync`.
+3. Write the captured cause to `DBG_MSG_CLR` (`0x01EEE248`), `csync`.
+4. Write `0xE7` again to relock, `csync`; restore registers and `rti`.
+
+Bit 21 then read zero. The sequence also handled CPU0 stores and
+range notifications. This does not assign a function to bit 17 or prove
+the same protocol works for other masters.
+
+### A working one-frame pager
+
+[pager.c](monitor/pager.c) maps four 128-byte pages starting at
+`0x01D34000` onto **one** frame at `0x01C52000`. A separate SRAM array
+simulates backing storage; this demonstrates paging semantics, not an
+increase in available RAM. CPU1 is held. Metadata, stack and handler
+are outside the virtual window.
+
+- A missing load evicts the resident page, copies in 128 bytes, maps
+  the new page, arms virtual write range 7 and retries the load.
+- A missing store follows the same path but starts dirty and retries
+  without arming a range. A dirty eviction writes the frame back.
+- On the first store to a clean resident page, `0x2000` fires. The
+  handler verifies the new data directly in SRAM, marks the page dirty,
+  disarms the range and **does not retry**. Subsequent stores run normally.
+
+`python3 verify_pager.py` in `monitor/` runs the four return/retry
+controls followed by three full pager runs on one USB connection.
+Each run returned `6 2 2 4 0 0 0 0`: six load misses, two store misses,
+two first-write notifications, four dirty writebacks, zero data errors,
+zero debug status, zero debug control and zero restoration errors.
+The final pass verified all 128 words, including untouched data and
+the last word of each page. All **34 exceptions** returned without
+a reset or change to the retained crash record.
+
+**VM feasibility:** controlled data accessors work. Arbitrary compiled
+pointer accesses remain unproven: a delayed exception could arrive after
+the address register changed or after a dependent operation. The NOPs
+are a test margin, not a guaranteed latency bound. A general OS also
+needs a policy for simultaneous faults, range exhaustion, backing I/O
+and context switching. This prototype does not demand-page instructions.
 
 ## 7. Reading the experiments as a programming sequence
 
@@ -822,7 +901,7 @@ python3 lab.py --acl build/x.c
 | Which masters translate? | Both cores and DCP translate data. Other peripherals, CPU1 fetch and CPU1 replacement order remain untested. |
 | Can existing direct SRAM pointers be redirected? | The tested direct pointer stayed fixed. The proven mechanism is a separate virtual window. |
 | What do the higher entry bits do? | No established permission, cache, external-memory or execute attributes. |
-| Can a fault be resumed, or can tasks have separate address spaces? | No demonstrated retry mechanism, address-space identifier, context switch or per-task isolation. |
+| Can a fault be resumed, or can tasks have separate address spaces? | CPU0 retries controlled accesses in the [pager](#a-working-one-frame-pager). General restart, address-space identifiers and per-task isolation remain unproven. |
 | Is this ready for arbitrary remapping? | The read/write coherency issue and compact-sweep discrepancy remain open. |
 
 The [Chinese sources and device survey](chinese-sources.md) compares
