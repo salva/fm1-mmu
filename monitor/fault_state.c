@@ -25,6 +25,9 @@
 #ifndef COUNTERS
 #define COUNTERS 0
 #endif
+#ifdef EMU_ADD
+_Static_assert(!(EMU_ADD & 0xbu) && VIEW == 0, "preserve baseline and return state view");
+#endif
 _Static_assert((COUNTERS & ~7) == 0, "CPU0 counters only");
 _Static_assert(PAGE >= 0 && PAGE < 8192 && OFFSET >= 0 && OFFSET <= 124 &&
                !(OFFSET & 3) && VIEW >= 0 && VIEW < 3, "scratch access");
@@ -83,6 +86,11 @@ void __attribute__((used)) resolve(volatile unsigned *trace)
     for (unsigned i = 0; i < 4; i++) record[2][8+i] = DSP(0x40 + 4*i);
     record[2][12] = R(0x41c14); record[2][13] = R(0x40444);
     record[2][14] = (uintptr_t)exercise; record[2][15] = (uintptr_t)tail;
+#ifdef EMU_ADD
+    record[0][14] = DSP(0xd0);
+    record[0][15] = DSP(0xd4);
+    if (DSP(0xd4)) DSP(0xd4) = DSP(0xd4);
+#endif
     acknowledge(DBG);
 }
 
@@ -99,6 +107,13 @@ PROBE {
     LOCK = 0xe7;
     SYNC();
     unsigned active = CONTROL;
+#ifdef EMU_ADD
+    unsigned emu = DSP(0xd0);
+    if (emu != 0xb || DSP(0xd4)) for (;;) {}
+    DSP(0xd0) = emu | EMU_ADD;
+    SYNC();
+    unsigned readback = DSP(0xd0);
+#endif
     WORD = 0x12345678; EFFECT = 0x11111111;
     END = PAGE;
     SYNC();
@@ -108,6 +123,13 @@ PROBE {
     __asm__ volatile("csync\n\tsti" ::: "memory");
     exercise(VA, 0x76543210, 0x23456789, 0x01c52100);
     __asm__ volatile("csync\n\tcli" ::: "memory");
+#ifdef EMU_ADD
+    DSP(0xd0) = emu;
+    SYNC();
+    if (DSP(0xd0) != emu || DSP(0xd4)) for (;;) {}
+    record[0][12] = emu;
+    record[0][13] = readback;
+#endif
     unsigned ok = hits == 1 && !DBG && EFFECT == 0x76543210 && WORD == 0x12345678;
     CON = 0;
     SYNC();

@@ -801,6 +801,11 @@ within each row. Neither the offsets nor NOP counts are architectural
 guarantees. In particular, `csync` did not stop subsequent operations.
 The SDK counter enables (`DBG_CON` bits 0–2) read back in all seven
 nonzero combinations and did not suppress the zero-gap side effects.
+In [60 additional CPU0 trials](exception-sources.md#which-emu_con-requests-survived-on-wl82),
+adding each clear `EMU_CON` bit individually to `0x0B` preserved the
+zero-gap delays and side effects. Only bits 2, 8 and 16–20 read back
+set in addition to the baseline. The [AC79 priority-7 mechanism](exception-sources.md#interrupt-priority-versus-fault-precision)
+addresses interrupt masking; the manual makes no promise of instruction retry.
 
 **Search for the original PC and virtual address.** `RETE` and `RETX`
 were zero. `RETS` pointed back to the caller. Moving the faulting

@@ -103,6 +103,57 @@ puts CEMU at `0x00FF0200`, `LOG1` at `+0x28`. WL82 group 2 is
 `JL_MBIS` (memory self-test), not CEMU. No matching WL82 address field
 was found. Even a fault address would not restore overwritten operands.
 
+## Interrupt priority versus fault precision
+
+The [AC79 interrupt chapter](https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/interrupt.html)
+defines priorities 0–7, highest last. Its [不可屏蔽中断 example](https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/不可屏蔽中断.html)
+uses `CONFIG_IPMASK_ENABLE` and a priority-7 table override, despite
+the timer registration in the example passing 3. This lets selected
+handlers run during critical sections. It does not specify when HMEM
+raises a request relative to execution of the memory instruction.
+WL82 `asm/hwi.h:38–40` assigns SDTAP, exception and syscall to vectors
+0, 1 and 2. `cpu/wl82/debug.c:1142–1144` already requests priority 7
+for vector 1. An [AC632N SDK comment](https://github.com/Jieli-Tech/fw-AC63_GP_MCU/blob/53fd6bc15600a4c06aa9932b1f1b7b66a2d54c29/sdk/bsp/AC632N/src/debug.c#L1130-L1134)
+says SDTAP outranks the exception interrupt, but gives no way to route
+an HMEM request to SDTAP.
+
+The [AD17N guide §7.1](https://doc.zh-jieli.com/AD14/zh-cn/master/emu/emu_ad17n.html)
+describes `reti` as the next instruction in a **misalignment** example.
+Its raw log shows `rete = 0`, whereas the later discussion labels
+`0x400b12e` as `rete`; the dump assigns that value to `rets`. This
+is not evidence of a second saved PC for a bus fault.
+The [AC82 guide](https://doc.zh-jieli.com/AC82/zh-cn/master/module_example/system/Generic%20Components/debug/index.html)
+and AC63 §5.1.2.4 share a freed-buffer example that distinguishes CPU
+and peripheral MMU errors by requester. They do not demonstrate retry.
+
+## Which EMU_CON requests survived on WL82?
+
+The [AC638N SDK definitions](https://github.com/Jieli-Tech/fw-AC63_GP_MCU/blob/53fd6bc15600a4c06aa9932b1f1b7b66a2d54c29/sdk/bsp/AC638N/src/debug.c#L62-L77)
+name bits 29–31 as data cache, instruction cache and system error
+enables. AD17N names 30 and 31 as cache and external errors. WL82's
+`cpu/wl82/debug.c` marks all three message positions reserved.
+
+Run `python3 verify_emu.py` in `monitor/`. For each direction we kept
+CPU0's `0x0B` baseline, tested it alone, then added each of the 29
+remaining bits individually. Readback before the access and in the
+handler agreed in all 60 trials. The observed **additional** mask
+was `0x001F0104` in both directions:
+
+| Bits | Readback when requested | WL82 SDK message interpretation |
+|---|---|---|
+| 2 | Set | Divide by zero |
+| 8 | Set | ETM watchpoint; comparator left unarmed here |
+| 16–20 | Set | FPU invalid, infinity, tiny, huge, inexact |
+| 4–7, 9–15, 21–31 | Clear | Reserved |
+
+`EMU_MSG`, `RETE` and `RETX` stayed zero. All 30 loads reported
+`DBG_MSG=0x80`, `RETI=site+16`; all 30 stores reported `0x200`,
+`RETI=site+24` (byte offsets). The subsequent register changes and
+independent SRAM write survived in every case. The crash record did
+not change. This rules out a precision improvement from any *single
+addition* tested, not combinations, changes to baseline bits or
+write-only effects outside the observations.
+
 ## What other processor tools can establish
 
 - Independent [FM-1 hardware tests](https://github.com/jvitkauskas/pi32v2-isa/blob/705af5ee5dc074e281ef0bc6e16976b4c97a6d3e/docs/GAPS.md#L78-L88)
