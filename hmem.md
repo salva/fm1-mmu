@@ -1,10 +1,13 @@
-# WL82 HMEM, cache and external memory — static evidence
+# WL82 registers, memory windows and SDK library code
+
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
 
 **HMEM exposes a page-count limit, but the SDK examined here does not establish
 how to program a translation.** The cache tag arrays, memory-controller range
 checks and linker space named `TLB_SIZE` are independently observable. None
-identifies an HMEM page format. These are AC79 SDK findings, not measurements
-of an FM1, its installed memory, boot state or firmware. No device access.
+identifies an HMEM page format. The static audit below requires no
+device. The [hardware comparison](#from-linker-reservations-to-hardware)
+at the end relates those sources to the FM-1 measurements.
 
 ## Register map
 
@@ -16,7 +19,8 @@ are different: CSFR `0x01ee0000`, HSFR `0x00040000`.
 
 | Byte address | SDK name | Direct evidence |
 |---|---|---|
-| `0x01ee0300`, `0x01ee0304` | `JL_HMEM->CON`, `PAGE_END` | Both RW 32-bit. Only field comment: `page number - 1`. |
+| `0x01ee0300`, `0x01ee0304` | `JL_HMEM->CON`, `JL_HMEM->PAGE_END` | Both RW 32-bit. Only field comment: `page number - 1`. |
+| `0x01eee244`, `0x01eee340` | `corex2(0)->DBG_MSG`, `corex2(0)->DBG_EN` | Latched status and enables, respectively. [audit.py](audit.py) checks SDK offsets and the status mask. |
 | `0x01eee008`, `0x01eee00c`, `0x01eee010` | `corex2(0)->CACHE_CON`, `DCACHE_WAY`, `ICACHE_WAY` | Cache controls, separate from HMEM. |
 | `0x01eee378`, `0x01eee37c` | `PRP_MMU_ERR_WID`, `PRP_MMU_ERR_RID` | RO peripheral fault IDs, printed in `cpu/wl82/debug.c:639–654`. |
 | `0x00040200` | `JL_SFC->CON` | Serial flash controller. |
@@ -126,3 +130,54 @@ E=$S/cpu/wl82/tools/loader_tools/sdk.elf
 readelf -SW "$E" | grep debug_info
 python3 -c 'import sys; print(hex(open(sys.argv[1],"rb").read().find(bytes.fromhex("0003ee01"))))' "$E"
 ```
+
+
+## From linker reservations to hardware
+
+**Measured on the FM-1:** `HMEM.PAGE_END` retains exactly bits 0–12
+with `CON=0` ([37 trials](monitor/README.md#monitor-011--hmem-measurements)).
+The header's “page number - 1” interpretation gives a maximum of 8,192
+pages. Dividing the larger SDK reservation (16,384 bytes) by this count
+gives two bytes per entry if it holds one full table. This independently
+supports the related-chip hypothesis; it does not measure bytes per page.
+
+The [related WL83 allocator](related.md#what-the-wl83-allocator-actually-does)
+uses a table of 16-bit entries and 128-byte pages. That gives a new
+interpretation of WL82's `0x1000 * 2`: **one entry per page**, rather than
+two tables for two cores. The [FM-1 mappings](mapping.md) subsequently confirmed the resulting geometry:
+
+| WL82 linker mode | Reserved | Entries | Virtual coverage |
+|---|---:|---:|---:|
+| Flash execution (SFC) | 8 KiB | 4,096 | 512 KiB |
+| SDRAM execution | 16 KiB | 8,192 | 1 MiB |
+
+The FM-1 tests used both table sizes' address ranges without SDRAM.
+The virtual window is separate from the original SRAM pointers.
+WL83 has different registers; its initialization sequence does not apply
+directly. `CONFIG_MMU_ENABLE` is a **definedness** test in WL82's linker
+scripts (even defining it as `0` reserves space), not an initialization API.
+
+## What switches translation on?
+
+The [WL83 initialization code](related.md#what-the-wl83-allocator-actually-does)
+suggested testing bit 0. No CPU-specific enable instruction was needed.
+
+| WL82 register | Evidence and interpretation |
+|---|---|
+| `HMEM.CON` `0x01EE0300` | Bit 0 enables mapping. Bits 4 and 5 permit [active table writes by CPU0 and CPU1 respectively](coherence.md#two-cores-one-table). |
+| `HMEM.PAGE_END` `0x01EE0304` | Header: “page number - 1”. No adjacent table base field declared. |
+| `C0_CON` / `C1_CON` `0x01EEE000/4` | Bits 1 and 3 participate in holding/releasing a core (`cpu/wl82/debug.c:466–470`, Felucca `chip/fm1_cpu1.h:250–251`). No evidence for translation control. |
+| `CACHE_CON` `0x01EEE008` | Cache operations; no identified translation bit. |
+| `DBG_EN` `0x01EEE340` | Debug enables. `debug.c:1160–1161` sets bits 4–5 and 16–21 for bus errors, distinct from MMU status. |
+| `BANK_CON` / `BANK_NUM` | Declared per core by `asm/csfr.h:277–278`; no established relationship to HMEM. |
+
+`asm/irq.h` uses `ICFG` for interrupt masking. `asm/startup.h:22` defines
+`SYSCFG_VALUE 0x30`, but the SDK startup disassembly does not establish
+an MMU use for it. `PSR`, `ICFG` and the stack pointers appear in saved
+CPU context; their presence does not imply per-task translation. The
+`q32DSP_mpu` macro refers to an undeclared type in this header and aliases
+the breakpoint area at core offset `0x80`. Treat it as inconclusive.
+
+JieLi's [platform overview](https://doc.zh-jieli.com/SDKWiki/master/Jieli-Tech/fw-AC79_AIoT_SDK/1-overview/1.1-sdk-overview.html)
+lists an MMU for the AC791N family. The [devkit](https://doc.zh-jieli.com/AC79/zh-cn/release_v1.2.0/board_description/board_overview/index.html)
+uses AC7916; it is not an FM-1 silicon test.

@@ -1,5 +1,9 @@
 # CPU0 HMEM bench results — 2026-12-22
 
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
+
+**Initial CPU0 log.** For later CPU1, DCP and handler results see [coherence](coherence.md) and [fault recovery](faults.md).
+
 One G1 FM-1, JEDEC `b36014`, [monitor](monitor/README.md) `FM-1_472000101`.
 Only volatile experiments in this session. No bootloader or application
 update. Before and after: boot-region CRC32 `24495288`.
@@ -19,7 +23,7 @@ Set the limit before setting `HMEM.CON` (`0x01ee0300`) to 1. See
 [remap.c](monitor/remap.c) for ordering and restoration. **Do not assume
 rewriting an entry and cycling CON invalidates previous mappings.**
 Bit 12 is required in the formats tested. See the [subsequent attribute
-tests](MMU.md#do-entries-carry-read-only-or-execute-permissions) for bits
+tests](mapping.md#do-entries-carry-read-only-or-execute-permissions) for bits
 13–15 in combination with bit 12.
 
 | Test | Observation |

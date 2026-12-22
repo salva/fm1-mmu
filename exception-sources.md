@@ -1,5 +1,7 @@
 # What the JieLi sources say about delayed faults
 
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
+
 The strongest lead was a **working watchpoint recipe** in two AC792
 SDK trees. On the FM-1 it detects a chosen virtual range even on an
 invalid lookup. It did not supply the exact address or instruction PC.
@@ -21,7 +23,7 @@ at `0x01E0F268` transfers control to `clr_wdt`, where `reti` points to
 assignment to `r0` in the listing. Subtracting a constant from `reti`
 would select the wrong function. This is a related-chip illegal store,
 not a WL82 MMU timing measurement. It explains why our
-[observed 16/24-byte offsets](MMU.md#what-survives-a-delayed-exception)
+[observed 16/24-byte offsets](faults.md#what-survives-a-delayed-exception)
 are unsuitable as a general retry rule.
 
 The [AC792 guide](https://doc.zh-jieli.com/AC792/zh-cn/wifi_video_master/module_example/system/exception.html)
@@ -76,7 +78,7 @@ to `0x01C52000` via `0x1A40`; the invalid version is `0x0A40`.
 
 Hexadecimal. The invalid virtual match and MMU cause were observed in
 **one handler entry**. The ETM comparator appears to see the address
-issued by CPU0, unlike [write-limit slots](MMU.md#can-a-write-range-cover-virtual-pages)
+issued by CPU0, unlike [write-limit slots](mapping.md#can-a-write-range-cover-virtual-pages)
 which also matched the physical frame. With the pointer deliberately
 overwritten immediately after access, the handler saw the replacement
 value. The programmed bounds remained unchanged. Direction, adjacent

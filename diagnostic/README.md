@@ -1,5 +1,11 @@
 # FM-1 boot register snapshot
 
+[Research index](../README.md) · [MMU reference](../MMU.md) · [Lab guide](../experiments.md)
+
+**Build-only XIP application.** For an SRAM experiment on the installed monitor use [the USB lab](../monitor/README.md) instead.
+
+## Build and inspect
+
 Standalone PI32v2 application for the FM-1 panel. Build from the companion root
 on Linux with `sh` and `awk`:
 

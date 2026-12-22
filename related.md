@@ -1,5 +1,7 @@
 # JieLi HMEM and MMU: what carries over to WL82?
 
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
+
 **Shared design evidence, no matching register interface.** BR23/25 put an MMU in the same relative core-register slot as WL82 HMEM. AC792/WL83 explicitly names HMEM faults caused by invalid or out-of-range TLB1 lookups. Neither establishes that WL82 exposes a programmable table pointer or uses the same entry encoding.
 
 ## WL82 baseline
@@ -26,7 +28,7 @@ BR23 also matches WL82’s preceding SDTAP and MBIS groups. But at relative `+0x
 
 The Chinese [WL83 exception guide in source](https://github.com/tuoYunAI/tuoyun_jieli_ac792/blob/225b658097e22f012d3704a26a06baadde0da34e/sdk/cpu/wl83/debug_exception.c#L57-L69) describes a virtual access indexing beyond the space allocated by `tlb1_beg/tlb1_end`. Its [fault decoder](https://github.com/tuoYunAI/tuoyun_jieli_ac792/blob/225b658097e22f012d3704a26a06baadde0da34e/sdk/cpu/wl83/debug_exception.c#L272-L275) labels this `hmem access mmu exception`: “TLB1的valid位为0或TLB1寻址范围超过设定的范围” (valid bit zero or TLB1 addressing outside configured bounds). It distinguishes MPU permission faults and accesses to protected table space. [SFC0/1 MMU errors](https://github.com/tuoYunAI/tuoyun_jieli_ac792/blob/225b658097e22f012d3704a26a06baadde0da34e/sdk/cpu/wl83/debug_exception.c#L805-L812) use a separate decoder; its `CON0` bits are not HMEM evidence.
 
-**Working hypothesis:** a 16-bit entry would fit the WL82 reservations as 4,096 or 8,192 entries. The factor of two and related `short` fields support testing that interpretation, but do not prove it. Neither reservation determines page size, table-base selection, validity mask, `CON` semantics, or which addresses are translated. These are SDK declarations and diagnostic comments, not a WL82 hardware specification or a verified page-walk implementation. No hardware was accessed.
+**Original inference from the SDK:** a 16-bit entry would fit the WL82 reservations as 4,096 or 8,192 entries. The factor of two and related `short` fields support testing that interpretation, but do not prove it. Neither reservation determines page size, table-base selection, validity mask, `CON` semantics, or which addresses are translated. These are SDK declarations and diagnostic comments, not a WL82 hardware specification or a verified page-walk implementation. For the subsequent FM-1 evidence see [mapping](mapping.md) and [shared-table tests](coherence.md#two-cores-one-table).
 
 ## What the WL83 allocator actually does
 

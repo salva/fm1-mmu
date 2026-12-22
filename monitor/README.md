@@ -1,5 +1,7 @@
 # MMU Lab FM-1 — FM-1_472000101
 
+[Research index](../README.md) · [MMU reference](../MMU.md) · [Lab guide](../experiments.md)
+
 The monitor is a **persistent application** under the existing SPL. A normal
 restart returns to the monitor. Each experiment is transient and runs once.
 The synth is unavailable until G1 is reinstalled. USB-MIDI remains available
@@ -19,7 +21,9 @@ requires `dialout`, grant your user access to that device after checking its
 identity, e.g. `sudo setfacl -m "u:$USER:rw" /dev/ttyACM0`. A per-device ACL
 expires on re-enumeration. No Python dependencies beyond the standard library.
 
-The last block runs the experiment immediately without panel input.
+## Writing an SRAM probe
+
+The last upload block runs the experiment immediately without panel input.
 `python3 lab.py hmem.c` reads the two HMEM words and `DBG_MSG`.
 Native experiments share the monitor's privileges and stack.
 
@@ -33,6 +37,8 @@ Interrupts remain enabled. `0x01c40000..0x01c74000` is free scratch for
 this build. A crash may leave a retained record (`magic=43525348`);
 power loss can erase it. No previous program is launched automatically.
 
+## Panel and serial protocol
+
 Panel bar: cyan ready, blue receiving, yellow running or updating, green
 returned, red error. The CDC client sends `?` for version/status, `H` for
 the CRC32 of physical flash `[0,0x4000)`, `C` for crash details. `B` plus
@@ -43,7 +49,7 @@ host-selected entry address. A stale transfer expires after five seconds.
 
 ## Build and recovery on the lab host
 
-`python3 build.py` uses the toolchain and SDK from the parent README,
+`python3 build.py` uses the toolchain and SDK from the [offline audit](../README.md#reproduce-the-offline-audit),
 `repos/h1/base/bsp` at `078a38ea`, and the reviewed G1 `loader/ota.bin`.
 Override `FM1_BSP`, `FM1_OTA`, `JIELI_TOOLCHAIN` and `AC79_SDK` as needed.
 The BSP supplies the startup, IRQ, guard, panel, USB and OTA drivers.
@@ -56,6 +62,8 @@ is specific to the verified lab backup. It checks both app headers, CRCs,
 entry bytes and OTA loader, embeds the backed-up first 16 KiB in both
 packages and checks the installer’s decoded package contents. Keep these
 device-specific files private. No firmware or backups are committed.
+
+### Restore the backed-up application
 
 To restore the previous G1 application when the monitor is running, from
 the **companion root**, use the regular BSP installer:
@@ -102,4 +110,4 @@ restorations read back zero. The measured mask was `00001fff`.
 | `0000ffff` | `00001fff` |
 
 This tests the limit field's readback, not whether accesses enforce it.
-No experiment wrote `HMEM.CON` or installed any translation.
+This limit-only series left `HMEM.CON` untouched. The [later mapping series](../mapping.md) enabled translation and checked actual addresses.

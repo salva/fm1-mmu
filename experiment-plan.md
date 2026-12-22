@@ -1,6 +1,10 @@
-# FM-1 MMU bench plan
+# Archive: original FM-1 MMU bench plan
 
-**Update:** The operator subsequently requested a persistent application
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
+
+**Historical proposal. For current procedures use the [lab guide](experiments.md).**
+
+The operator subsequently requested a persistent application
 after the SPL. The [installed monitor](monitor/README.md) supersedes the
 volatile launch and return-to-G1 assumptions below. Only the uploaded
 experiments are volatile. The protected flash head remains unchanged.

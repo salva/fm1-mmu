@@ -1,5 +1,7 @@
 # Chinese-language sources and public device firmware
 
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
+
 The closest new comparison is an **AC7912BB / WL82 watch and intercom**.
 It has public firmware, an independent Chinese hardware manual, and
 measurements on a USB DMA path we have not tested. The clearest public
@@ -42,10 +44,10 @@ Its own [SFC](https://github.com/Wilddiscodog/fw-mini-sdk/blob/d54f033ec852b016c
 and [SDRAM](https://github.com/Wilddiscodog/fw-mini-sdk/blob/d54f033ec852b016cc7aebb996fb805931cf9d67/cpu/wl82/sdk_ld_sdram.c#L12-L31)
 scripts reserve 8 and 16 KiB **total**, respectively, without assigning
 regions to cores. On the FM-1, CPU0 used entries 4096–8191, and
-[both cores used entry 712](MMU.md#two-cores-one-table). The evidence
+[both cores used entry 712](coherence.md#two-cores-one-table). The evidence
 supports a shared array with independent cached answers. The manual's
 two-table interpretation is not a suitable programming rule for the FM-1.
-The [direct table selection experiment](MMU.md#can-a-bit-select-a-private-table)
+The [direct table selection experiment](coherence.md#can-a-bit-select-a-private-table)
 also tested whether an undocumented bit could switch between these layouts.
 
 **New peripheral evidence.** The author's [memory notes](https://github.com/Wilddiscodog/fw-mini-sdk/blob/d54f033ec852b016cc7aebb996fb805931cf9d67/doc/chip-manual/cpu-mem.html#L74-L79)
@@ -58,7 +60,7 @@ shows a buffer at `0x01C0BA20` reading back as `0x01C0BA00` in `TADDR`;
 `0x01D00000` aliases backed by RAM0. A useful follow-up would compare
 the same aligned physical and virtual buffer on a spare endpoint, read
 back the programmed address, and check actual payload bytes. Do not
-generalize the [DCP result](MMU.md#hardware-copies-across-page-boundaries)
+generalize the [DCP result](coherence.md#hardware-copies-across-page-boundaries)
 to every peripheral.
 
 **What `vmalloc` means here.** JieLi's [Chinese AC79 allocation reference](https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/malloc.html)

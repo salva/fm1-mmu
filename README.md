@@ -1,92 +1,86 @@
-# FM-1 / AC791N (WL82) memory translation investigation
+# FM-1 memory management unit
 
-**[Read the MMU reference](MMU.md)** for the address translation model,
-worked examples, register and fault semantics, and the full-window test
-discrepancy. This page indexes the research and build tools.
+**[Read the AC791N / WL82 MMU reference →](MMU.md)**
 
-**Confirmed on hardware: CPU0 can read and write internal SRAM through a
-programmable virtual window at `0x01D00000`.** See [bench results](bench.md)
-for the table format, translation caching, recovery and limitations.
+The reference explains how addresses translate, how to update a mapping
+and why a missing page is difficult to retry. It is self-contained.
+Use this index for the measurements, source material and tools behind it.
 
-The [one-frame demand pager](MMU.md#a-working-one-frame-pager) demonstrates
-CPU0 exception return, explicit retry, dirty notifications and eviction.
-Run `python3 verify_pager.py` from `monitor/` with the lab monitor attached.
-For [JieLi exception documentation, SDK comparisons and armed ETM
-watchpoints](exception-sources.md), see also `monitor/verify_watch.py`.
-Run `python3 verify_map.py` in `monitor/` on the instrument running the
-[USB lab monitor](monitor/README.md). G1 itself uses the table space.
+## Find the evidence
 
-See also the [Chinese-language sources and public device firmware](chinese-sources.md)
-for WL82 projects, USB DMA observations and WL83 heap allocation code.
+Hardware results are from one M-VAVE FM-1 running
+[MMU Lab 0.1.1](monitor/README.md), firmware `FM-1_472000101`.
+The bench revision is 2026-12-22. Treat the programming model as a
+description of this configuration, not a vendor guarantee.
 
-## From linker reservations to hardware
-
-**Measured on the FM-1:** `HMEM.PAGE_END` retains exactly bits 0–12
-with `CON=0` ([37 trials](monitor/README.md#monitor-011--hmem-measurements)).
-The header's “page number - 1” interpretation gives a maximum of 8,192
-pages. Dividing the larger SDK reservation (16,384 bytes) by this count
-gives two bytes per entry if it holds one full table. This independently
-supports the related-chip hypothesis; it does not measure bytes per page.
-
-The [related WL83 allocator](related.md#what-the-wl83-allocator-actually-does)
-uses a table of 16-bit entries and 128-byte pages. That gives a new
-interpretation of WL82's `0x1000 * 2`: **one entry per page**, rather than
-two tables for two cores. With those assumptions:
-
-| WL82 linker mode | Reserved | Entries | Virtual coverage |
-|---|---:|---:|---:|
-| Flash execution (SFC) | 8 KiB | 4,096 | 512 KiB |
-| SDRAM execution | 16 KiB | 8,192 | 1 MiB |
-
-The FM-1 tests used both table sizes' address ranges without SDRAM.
-The virtual window is separate from the original SRAM pointers.
-WL83 has different registers; its initialization sequence does not apply
-directly. `CONFIG_MMU_ENABLE` is a **definedness** test in WL82's linker
-scripts (even defining it as `0` reserves space), not an initialization API.
-
-## What switches translation on?
-
-The [WL83 initialization code](related.md#what-the-wl83-allocator-actually-does)
-suggested testing bit 0. No CPU-specific enable instruction was needed.
-
-| WL82 register | Evidence and interpretation |
+| Question | Results and supporting data |
 |---|---|
-| `HMEM.CON` `0x01EE0300` | Bit 0 enables mapping. Bits 4 and 5 permit [active table writes by CPU0 and CPU1 respectively](MMU.md#two-cores-one-table). |
-| `HMEM.PAGE_END` `0x01EE0304` | Header: “page number - 1”. No adjacent table base field declared. |
-| `C0_CON` / `C1_CON` `0x01EEE000/4` | Bits 1 and 3 participate in holding/releasing a core (`cpu/wl82/debug.c:466–470`, Felucca `chip/fm1_cpu1.h:250–251`). No evidence for translation control. |
-| `CACHE_CON` `0x01EEE008` | Cache operations; no identified translation bit. |
-| `DBG_EN` `0x01EEE340` | Debug enables. `debug.c:1160–1161` sets bits 4–5 and 16–21 for bus errors, distinct from MMU status. |
-| `BANK_CON` / `BANK_NUM` | Declared per core by `asm/csfr.h:277–278`; no established relationship to HMEM. |
+| Can one pointer select different storage? | [Mapping and full-window coverage](mapping.md) · [Original CPU0 log](bench.md) |
+| Can a page be read-only or executable? | [Entry attributes and instruction fetch](mapping.md#do-entries-carry-read-only-or-execute-permissions) · [Write ranges](mapping.md#can-a-write-range-cover-virtual-pages) |
+| Why can reads and writes disagree? | [Translation caches, replacement and refresh](coherence.md) |
+| Do both cores share a table? | [CPU1 tests](coherence.md#two-cores-one-table) · [Conflicting table candidates](coherence.md#can-a-bit-select-a-private-table) |
+| Can hardware copy fragmented buffers? | [DCP payload and descriptor results](coherence.md#hardware-copies-across-page-boundaries) |
+| How does a missing-page handler resume? | [Fault timing and retry](faults.md) · [One-frame pager](faults.md#a-working-one-frame-pager) |
+| Can the debugger recover the pointer? | [ETM controls and watchpoints](exception-sources.md#which-etm-controls-carry-over) · [EMU bit sweep](exception-sources.md#which-emu_con-requests-survived-on-wl82) |
 
-`asm/irq.h` uses `ICFG` for interrupt masking. `asm/startup.h:22` defines
-`SYSCFG_VALUE 0x30`, but the SDK startup disassembly does not establish
-an MMU use for it. `PSR`, `ICFG` and the stack pointers appear in saved
-CPU context; their presence does not imply per-task translation. The
-`q32DSP_mpu` macro refers to an undeclared type in this header and aliases
-the breakpoint area at core offset `0x80`. Treat it as inconclusive.
+## Lab and tools
 
-## Evidence and tools
+- [Lab guide](experiments.md): choose a probe, check initial state,
+  interpret results and distinguish expected resets from errors.
+- [USB monitor](monitor/README.md): SRAM layout, protocol, build,
+  recovery and installation history. The monitor persists across resets;
+  the uploaded probes do not. G1 uses the table space.
+- [Offline audit](#reproduce-the-offline-audit): inspect linker overlap
+  and register offsets without a device.
+- [LCD diagnostic](diagnostic/README.md): standalone XIP build, not a
+  monitor probe. [Original bench plan](experiment-plan.md): historical
+  constraints and the superseded launch proposal.
 
-- [Hardware experiment plan](experiment-plan.md) — initial volatile-launch
-  proposal and evidence required before a mapping test.
-- [HMEM, cache and controller registers](hmem.md) — addresses, cache-way
-  reuse and reproducible inspection of the local SDK.
-- [SDK history](history.md) — what earlier public releases expose.
-- [Related processors](related.md) — BR and WL83 comparisons and how to
-  reproduce the allocator findings from public bitcode.
-- [SRAM versus external memory](translation.md) — aliases, published FM-1
-  measurements and tests that would distinguish translation from mirroring.
-- [Standalone diagnostic](diagnostic/README.md) — raw XIP applications
-  showing a post-bootloader snapshot on the LCD. HMEM reads are opt-in.
+## Source library
 
-JieLi's [platform overview](https://doc.zh-jieli.com/SDKWiki/master/Jieli-Tech/fw-AC79_AIoT_SDK/1-overview/1.1-sdk-overview.html)
-lists an MMU for the AC791N family. The [devkit](https://doc.zh-jieli.com/AC79/zh-cn/release_v1.2.0/board_description/board_overview/index.html)
-uses AC7916; it is not an FM-1 silicon test.
+| Topic | What the source contributes |
+|---|---|
+| [WL82 registers and library code](hmem.md) | Header addresses, linker reservations, cache ways, ELF and LLVM inspection |
+| [Address map](translation.md) | Direct SRAM, external RAM aliases, flash and published FM-1 timing results |
+| [SDK history](history.md) | Revisions, matching blobs and missing public initialization code |
+| [Chinese documentation and device firmware](chinese-sources.md) | Watch, camera, amplifier, voice terminal, USB DMA and allocation APIs |
+| [Related processors](related.md) | BR register layouts and the WL83 allocator's page format |
+| [Exception sources and tooling](exception-sources.md) | Translated examples, cross-chip differences, return registers and emulators |
+
+### Community references
+
+The [FM-1 Firmware Developers’ Wiki](https://fm1-dev.github.io/wiki/)
+([source repository](https://github.com/fm1-dev/wiki)) covers the FM-1
+and SMK-37. Its [memory map](https://fm1-dev.github.io/wiki/Memory-Map.html)
+and [second core](https://fm1-dev.github.io/wiki/Second-Core.html)
+pages provide the platform context. Neither page describes the HMEM
+window at `0x01D00000` in the version reviewed.
+
+See also [FM-1 hardware architecture](https://github.com/aroum/fm1-custom-fw/blob/HEAD/REVERSE_ENGINEERING.md),
+[Optimist memory map](https://github.com/w0ts/optimist/blob/HEAD/docs/MEMORY-MAP.md)
+and [pi32v2 instruction set](https://github.com/jvitkauskas/pi32v2-isa/blob/HEAD/docs/ISA.md)
+with [hardware results and gaps](https://github.com/jvitkauskas/pi32v2-isa/blob/HEAD/docs/GAPS.md).
+
+## Limits and unresolved questions
+
+| Topic | Boundary of the evidence |
+|---|---|
+| Full-window reliability | [Compact sweep](mapping.md#full-window-read-sweep-and-a-reproducible-discrepancy): 32 mismatches starting at `0x5EFE0` in every compact run, none in the diagnostic build. Cause unknown. |
+| Address spaces | No redirection of existing direct pointers, table relocation, task isolation or private table selector established. CPU1-local configuration and startup options remain open. |
+| Entry encoding | Bits 15:13 have no established permission, cache or external-memory function. The full bit-12-clear matrix is incomplete. |
+| Translation caches | No dedicated invalidate instruction identified. Exact organization, CPU1 replacement order, simultaneous edits and earlier [DCP build sensitivity](coherence.md#cpu0-and-dcp-can-see-different-mappings) remain unresolved. |
+| Other users | CPU1 instruction fetch, other DMA engines and external backing remain unverified. |
+| Transparent paging | No general recovery of the original PC, operands and side effects. The pager uses controlled accessors and simulated SRAM backing. |
+
+WL83 has a different virtual base (`0x00400000`), valid bit (15) and
+table bounds. Its initialization sequence is not a WL82 programming rule.
 
 ## Reproduce the offline audit
 
 Run here with Python 3, GNU `readelf`, the same AC79 SDK and JieLi tools
-as H1, and one or more already-built ELFs. Local workspace example:
+as H1, and one or more already-built ELFs. The optional diagnostic
+builds also need the [BSP](diagnostic/README.md). Run from
+`repos/fm1-mmu/`, adjusting paths to the actual builds:
 
 ```sh
 base=/home/salva/g/ml/tmp/g1-mm7I4yrQ
@@ -112,19 +106,3 @@ For local SDK `d179b448` and G1 ELF SHA-256 prefix `56ff63efbd8d`:
 Only 12 bytes of alignment gaps remain. Writing a table there would corrupt
 the application. The loader ELF (`bb5cadceb3cc`) has no allocated-section
 overlap; this says nothing about runtime scratch buffers, stacks or the SPL.
-
-## Interpreting a snapshot
-
-`DBG_MSG & 0x3ca` selects peripheral read/write (bits 1/3), CPU1 read/write
-(6/8), and CPU0 read/write (7/9). This is a **status mask**, not an enable
-value. The SDK prints the peripheral write ID even for a write-limit error
-(bit 2), so an ID by itself is not evidence of translation. The SDK's
-`debug_init` and Felucca's `fm1_guard.h` clear debug state; a later reading
-can lose earlier faults.
-
-The idle monitor reported zero control, page limit and fault status.
-The [A → B → A trials](bench.md) changed the backing storage at a fixed
-address. [CPU0 instruction fetch failed across all eight attribute settings](MMU.md#do-entries-carry-read-only-or-execute-permissions).
-The [DCP copy engine](MMU.md#hardware-copies-across-page-boundaries) translated
-both source and destination across page boundaries. [CPU1](MMU.md#two-cores-one-table)
-also translates data addresses. Other DMA engines remain open.

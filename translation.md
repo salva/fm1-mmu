@@ -1,11 +1,14 @@
-# AC791N / WL82: can the FM-1 redirect an address to different memory?
+# FM-1 address map: SRAM, cache ways and external memory
 
-**Update:** [Hardware tests](bench.md) now demonstrate a separate virtual
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
+
+**Scope:** [Hardware tests](bench.md) now demonstrate a separate virtual
 window backed by internal SRAM. Remapping an existing physical SRAM pointer
 is still unproven. The following is the original pre-bench analysis.
 
-The WL82 SDK
-does show a second address convention for external RAM, and FM-1 measurements
+## What the sources alone establish
+
+The WL82 SDK shows a second address convention for external RAM, and FM-1 measurements
 show that cache storage can become usable RAM. Neither demonstrates that a
 chosen address can be switched between two backing pages. The scope of any
 optional translation hardware remains open, including for external memory.
@@ -74,7 +77,7 @@ reports one instrument:
 
 ## What would distinguish the hypotheses?
 
-Future evidence plan only. Use existing captures or documented, already
+Original evidence plan. The [A → B → A result](mapping.md#fixed-address-different-backing) now answers item 2 for the HMEM window. Use existing captures or documented, already
 configured test environments; no speculative address scans or register writes.
 
 1. **Fixed alias vs separate storage.** On an SDRAM-equipped WL82 reference

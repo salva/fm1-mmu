@@ -1,5 +1,7 @@
 # AC79 / WL82: what older public SDKs actually expose
 
+[Research index](README.md) · [MMU reference](MMU.md) · [Lab guide](experiments.md)
+
 The three older snapshots below have the same MMU-related linker reservations
 and fault reporting as local v1.2.1. **None yielded a usable WL82 translation
 implementation**: no enable sequence, mapping API, table builder or TLB refill
