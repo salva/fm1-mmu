@@ -25,6 +25,8 @@ description of this configuration, not a vendor guarantee.
 
 ## Lab and tools
 
+For CPU behavior outside HMEM, see [PC-relative loads and DSP saturation](isa-edges.md).
+
 - [Lab guide](experiments.md): choose a probe, check initial state,
   interpret results and distinguish expected resets from errors.
 - [USB monitor](monitor/README.md): SRAM layout, protocol, build,
