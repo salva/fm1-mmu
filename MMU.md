@@ -188,6 +188,35 @@ entry pattern (42 observations each). There was no sign of pinning or
 translation-cache bypass when all test pages carried the same pattern.
 Mixed-priority pages and access latency remain untested.
 
+### Do write ranges mask page permissions?
+
+The monitor normally enables CPU0 write-limit slots 0 and 1 for stack
+guards and 2 for the top of SRAM. Merely omitting a new range does not
+disable these. [range_modes.c](monitor/range_modes.c) measured
+`C0_WR_LIMIT_EN=7` at entry, with both CPU1 and peripheral enables zero.
+It changed the CPU0 mask before enabling HMEM and checked it during
+each trial. The tested word lies outside the monitor's protected ranges.
+
+| CPU0 range mask | Correct virtual reads | Stores verified in physical RAM |
+|---|---:|---:|
+| `7` (baseline) | 96/96 | 64/64 |
+| `0` (all ranges disabled) | 96/96 | 64/64 |
+| `7` (restored) | 96/96 | 64/64 |
+
+Each pass used page 1640, frame `0xA20`, bit 12 set, all eight upper
+patterns and all four enabled HMEM modes. An active table edit refreshed
+the mapping before each trial. Half the trials read before storing, half
+stored first; every trial read back after the store. No fault, entry
+change or restoration error occurred. Disabling the range enables at
+runtime did not reveal an RO attribute. This does not test bit 12 clear,
+overlapping ranges, or settings sampled only at processor startup.
+
+Reproduce from `monitor/` with `python3 lab.py range_modes.c`. The
+16 hexadecimal words are initial CPU0 and combined other enables,
+three `(mask, reads, stores)` triples, trial count, errors, `DBG_MSG`,
+restored CPU0 enable and restoration error. Two words mean the probe
+declined to run because the starting state differed.
+
 ## 3. Registers and table size
 
 The relevant registers are 32-bit memory-mapped words in the WL82 CPU
