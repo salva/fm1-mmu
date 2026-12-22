@@ -728,7 +728,10 @@ python3 lab.py --acl build/x.c
 | Can a fault be resumed, or can tasks have separate address spaces? | No demonstrated retry mechanism, address-space identifier, context switch or per-task isolation. |
 | Is this ready for arbitrary remapping? | The read/write coherency issue and compact-sweep discrepancy remain open. |
 
-The closest public comparison is the [WL83 allocator](related.md). It
+The [Chinese sources and device survey](chinese-sources.md) compares
+WL82 watch, amplifier, voice terminal and camera code, including USB
+DMA measurements and a conflicting claim about separate tables. The
+closest public allocator comparison is the [WL83 allocator](related.md). It
 suggested the page size and table width, but its valid bit is 15, its
 window starts at `0x00400000`, and it programs table bounds differently.
 Those are **not WL82 settings**. For traceability see the [WL82 register

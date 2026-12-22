@@ -10,6 +10,9 @@ for the table format, translation caching, recovery and limitations.
 Run `python3 verify_map.py` in `monitor/` on the instrument running the
 [USB lab monitor](monitor/README.md). G1 itself uses the table space.
 
+See also the [Chinese-language sources and public device firmware](chinese-sources.md)
+for WL82 projects, USB DMA observations and WL83 heap allocation code.
+
 ## From linker reservations to hardware
 
 **Measured on the FM-1:** `HMEM.PAGE_END` retains exactly bits 0–12
