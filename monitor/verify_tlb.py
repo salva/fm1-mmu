@@ -26,6 +26,8 @@ def main():
             raise SystemExit(f"Unexpected monitor state: {info}")
         for enabled in (0, 1):
             check(fd, "control", [32, 0x30 | enabled] + [0]*7, ENABLED=enabled)
+        for mode in (1, 17, 33, 49):
+            check(fd, "control", [32, 0x31] + [0]*7, MODE=mode, HOLD=1)
         for mode in (0x11, 0x31):
             check(fd, "control", [32, mode, 0xffffffff, 0xffffffff] + [0]*5,
                   MODE=mode, LIVE=1)

@@ -10,7 +10,7 @@
 #ifndef JOB
 #define JOB 0
 #endif
-_Static_assert((MODE & ~0x30u) == 1 && JOB <= 4, "test settings");
+_Static_assert((MODE & ~0x30u) == 1 && JOB <= 5, "test settings");
 #define REG(a) (*(volatile uint32_t *)(a))
 #define SYNC() __asm__ volatile("csync" ::: "memory")
 #define C1 REG(0x01eee004)
@@ -28,6 +28,26 @@ _Static_assert((MODE & ~0x30u) == 1 && JOB <= 4, "test settings");
 extern void fm1_cpu1_entry(void);
 static volatile unsigned ready, request, done, result;
 
+#if JOB == 5
+#define CPU1_RESIDENCY
+#include "residency.c"
+static volatile uint32_t masks[12];
+
+static void measure_worker(void)
+{
+    static const unsigned strides[] = {1, 2, 8, 32, 64, 1};
+    uint32_t words[8];
+    for (unsigned i = 0; i < 6; i++) {
+        if (measure_residency(words, strides[i], i == 5, 1) != 8 ||
+            words[4] != 18 || words[5] || words[6] || words[7]) return;
+        /* Low half: load selects B. High half: store selects B. */
+        masks[2*i] = words[0] | (words[1] << 16);
+        masks[2*i+1] = words[2] | (words[3] << 16);
+        result = i+1;
+    }
+}
+#endif
+
 void __attribute__((noreturn, used)) fm1_cpu1_main(void)
 {
     ready = FM1_FLASH_CORE() + 1;
@@ -36,6 +56,9 @@ void __attribute__((noreturn, used)) fm1_cpu1_main(void)
         unsigned cmd = request;
         if (cmd == done) continue;
         SYNC();
+#if JOB == 5
+        measure_worker();
+#else
         if (cmd == 3) {
             PTE = 0x1b00;
             SYNC();
@@ -45,6 +68,7 @@ void __attribute__((noreturn, used)) fm1_cpu1_main(void)
             SYNC();
             V = 0xc100 + cmd;
         }
+#endif
         SYNC();
         done = cmd;
         SYNC();
@@ -102,6 +126,9 @@ PROBE {
     SYNC();
     out[0] = ready; out[1] = C1;
     if (!running || DBG || JOB == 0) goto finish;
+#if JOB == 5
+    if (!send(5)) goto finish;
+#else
     A = 0xaa; B = 0xbb;
     END = 712;
     SYNC();
@@ -139,6 +166,7 @@ PROBE {
     V = 0xc002;
     SYNC();
     out[9] = A; out[10] = B;
+#endif
 finish:
     out[11] = done; out[12] = DBG;
     if (running) fm1_cpu1_stop();
@@ -158,6 +186,11 @@ finish:
      * shared debug state. Let the watchdog reboot before serving more jobs. */
     if (out[12] || out[14] || out[15] || REG(0x01eee340) != 0x003f0030)
         for (;;) {}
+#if JOB == 5
+    for (unsigned i = 0; i < 12; i++) out[1+i] = masks[i];
+    out[14] = done;
+    out[15] = result;
+#endif
     __asm__ volatile("csync\n\tsti" ::: "memory");
     return 16;
 }

@@ -1,7 +1,10 @@
 #include "probe.h"
 
 /* Prime both paths on A, repoint to B, pulse CON, then test each path.
- * The only virtual accesses are made with CON restored to 1. */
+ * HOLD leaves each candidate set for both the cold and stale accesses. */
+#ifndef HOLD
+#define HOLD 0
+#endif
 #ifndef ENABLED
 #define ENABLED 0
 #endif
@@ -11,6 +14,7 @@
 #ifndef LIVE
 #define LIVE 0
 #endif
+_Static_assert(!HOLD || (!LIVE && (MODE & ~0x30u) == 1), "enabled modes only");
 #define SYNC() __asm__ volatile("csync" ::: "memory")
 PROBE {
     volatile uint32_t *const h = (volatile uint32_t *)0x01ee0300;
@@ -26,14 +30,22 @@ PROBE {
         volatile uint32_t *v = (volatile uint32_t *)(0x01d00000 + page*128);
         uint16_t old = table[page];
         uint32_t bit = 1u << i;
+        uint32_t candidate = MODE | (i ? bit : 0);
         a[0] = 100; b[0] = 200; a[1] = b[1] = 0;
         table[page] = 0x1900;
         SYNC();
         __asm__ volatile("cli" ::: "memory");
         h[1] = page;
         SYNC();
-        h[0] = MODE;
+        if (HOLD) {
+            h[0] = 0x11;
+            SYNC();
+            table[page] = 0x1900;
+            SYNC();
+        }
+        h[0] = HOLD ? candidate : MODE;
         SYNC();
+        if (HOLD && h[0] != (candidate & 0x31)) errors |= bit;
         unsigned x = v[0];
         v[1] = 11;
         SYNC();
@@ -44,10 +56,11 @@ PROBE {
         a[0] = 101;
         SYNC();
         /* Index zero is the no-extra-bit control. */
-        if (!LIVE) h[0] = ENABLED | (i ? bit : 0);
+        if (!LIVE) h[0] = HOLD ? candidate : ENABLED | (i ? bit : 0);
         SYNC();
         unsigned observed = h[0];
-        if (!LIVE) h[0] = MODE;
+        if (HOLD && observed != (candidate & 0x31)) errors |= bit;
+        if (!LIVE && !HOLD) h[0] = MODE;
         SYNC();
         unsigned y = v[0];
         v[1] = 22;
@@ -62,7 +75,8 @@ PROBE {
         if (b[1] == 22) writes |= bit;
         if (x != 100 || initial != 11 || (y != 101 && y != 200) ||
             !((a[1] == 11 && b[1] == 22) || (a[1] == 22 && !b[1])) ||
-            (LIVE ? observed != MODE : (observed & ~(bit | ENABLED))) || limit != page ||
+            (LIVE ? observed != MODE : (observed & ~(bit | ENABLED | (HOLD ? MODE : 0)))) ||
+            limit != page ||
             table[page] != 0x1b00 || h[0] || h[1] || *dbg) errors |= bit;
         table[page] = old;
         SYNC();

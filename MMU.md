@@ -366,6 +366,18 @@ commands or effects on other masters. The SDK uses `C0_CON`/`C1_CON`
 bits 1 and 3 for core control, not as documented TLB controls; these
 control-pulse experiments changed only HMEM registers and scratch RAM.
 
+The follow-up `HOLD=1` test left the candidate bit requested during
+the actual CPU0 loads and stores, rather than removing it before access.
+For each base mode `0x01`, `0x11`, `0x21`, `0x31`, it ran one baseline
+and 31 single-bit additions. All 128 trials read back the requested
+value masked by **`0x00000031`**, both before priming A and after an
+offline edit to B. The initial load and store reached A. The subsequent
+load got A's updated marker and the store again reached A. No extra bit
+forced a fresh lookup, prevented those accesses, changed the limit or
+reported a fault. This does not exclude commands needing a sequence or
+multiple unknown bits. `PAGE_END` is a separate word with a measured
+readback mask of `0x00001FFF`.
+
 ### Two cores, one table
 
 The permission is attached to the **writer of the table**, not to the
@@ -410,8 +422,32 @@ In the first row CPU1 read `0xAA01` and wrote `0xC102` to A. CPU0 read
 destinations. An active write by either core refreshed the other core's
 tested mapping. This demonstrates **independent translation state with
 a common table**, not two independently programmable address spaces.
-It does not establish CPU1 cache capacity or the ordering of simultaneous
-table edits. The accesses here were serialized.
+The accesses here were serialized; ordering of simultaneous edits is unknown.
+
+#### CPU1 eviction thresholds
+
+Job 5 runs the [same residency loop](monitor/residency.c) on CPU1 while
+CPU0 waits in direct SRAM. CPU1 first writes the active target entry
+under `0x21` to clear any previous translation. It then primes both
+paths, touches 0–8 other virtual pages using only loads or only stores,
+changes the target entry offline, and checks both the returned marker
+and the physical store destination. Other pages all select a single
+scratch frame. Each distance starts from a fresh trial.
+
+| CPU1 intervening accesses | Next load uses new frame | Next store uses new frame |
+|---|---|---|
+| Loads only | 4–8 pages | Never through 8 |
+| Stores only | Never through 8 | 2–8 pages |
+
+The masks were `1F0/000` for loads and `000/1FC` for stores (read/write
+outcomes, bit *n* denotes distance *n*). They matched at strides 1, 2,
+8, 32 and 64 pages under both `CON=0x01` and `0x31`. A sixth sweep at
+stride 1 revisited the target just before the last intervening access:
+all masks then read zero. That revisit can reload an already evicted
+mapping, so this control does not determine the replacement policy.
+All 216 trials passed, including scratch and table restoration checks.
+The **4-read / 2-write thresholds** match CPU0 and DCP; CPU1's exact
+slot count and replacement order were not independently measured.
 
 ## 5. How the result was established
 
@@ -633,7 +669,7 @@ Use the [monitor directory](monitor/) on the matching lab firmware:
 python3 lab.py info          # check device and idle state
 python3 lab.py hmem.c        # CON, PAGE_END, DBG_MSG
 python3 verify_map.py        # checked A/B swaps and boot-region checksum
-python3 verify_tlb.py        # 32 control, residency and replacement cases
+python3 verify_tlb.py        # 36 control, residency and replacement cases
 python3 verify_attributes.py # 147 CPU control, replacement and DCP cases
 python3 verify_dcp_cache.py  # 16 retention/refresh and 28 eviction cases
 python3 flags.py --group 1 read 0 1 2 3 4 5 6 7
@@ -660,6 +696,8 @@ python3 dual.py 1 1 --reset --acl     # CPU1 primes, CPU0 edits offline
 python3 dual.py 2 1 --reset --acl     # CPU0 primes, CPU0 edits offline
 python3 dual.py 4 1 --reset --acl     # CPU1 primes, CPU0 edits live
 python3 dual.py 3 0x21 --reset --acl  # CPU0 primes, CPU1 edits live
+python3 dual.py 5 1 --reset --acl     # CPU1 eviction distances
+python3 dual.py 5 0x31 --reset --acl  # repeat with both table writers enabled
 ```
 
 Job 0 checks startup and shutdown. Job 3 with `0x01` or `0x11` is a
@@ -684,7 +722,7 @@ python3 lab.py --acl build/x.c
 | Question | What the current evidence permits |
 |---|---|
 | Is there a dedicated invalidate instruction? | Unknown. A store to the active table with `CON=0x11` refreshed both CPU0 paths. A control toggle alone was insufficient. |
-| Which masters translate? | Both cores and DCP translate data. Other peripherals, CPU1 fetch and CPU1 cache capacity remain untested. |
+| Which masters translate? | Both cores and DCP translate data. Other peripherals, CPU1 fetch and CPU1 replacement order remain untested. |
 | Can existing direct SRAM pointers be redirected? | The tested direct pointer stayed fixed. The proven mechanism is a separate virtual window. |
 | What do the higher entry bits do? | No established permission, cache, external-memory or execute attributes. |
 | Can a fault be resumed, or can tasks have separate address spaces? | No demonstrated retry mechanism, address-space identifier, context switch or per-task isolation. |
