@@ -1,5 +1,10 @@
 # FM-1 MMU bench plan
 
+**Update:** The operator subsequently requested a persistent application
+after the SPL. The [installed monitor](monitor/README.md) supersedes the
+volatile launch and return-to-G1 assumptions below. Only the uploaded
+experiments are volatile. The protected flash head remains unchanged.
+
 ## Recovery boundary
 
 No persistent writes during the experiment. Keep installed G1, user data,

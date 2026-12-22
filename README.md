@@ -4,8 +4,9 @@
 remapping FM-1 SRAM.** Its linker reserves table space and its fault decoder
 distinguishes MMU faults from range violations. Neither establishes that the
 unit is active, which addresses it covers, or whether faults are restartable.
-All FM-1 findings here are from static analysis or cited measurements by
-others. The diagnostic has been built, not run on a device.
+The [USB lab monitor](monitor/README.md) was installed and tested on the
+FM-1. See its bench log for register readings. The earlier standalone LCD
+diagnostic has only been built.
 
 ## Strongest lead
 
@@ -52,8 +53,8 @@ the breakpoint area at core offset `0x80`. Treat it as inconclusive.
 
 ## Evidence and tools
 
-- [Hardware experiment plan](experiment-plan.md) — volatile launch, recovery
-  checkpoints and evidence required before a mapping test.
+- [Hardware experiment plan](experiment-plan.md) — initial volatile-launch
+  proposal and evidence required before a mapping test.
 - [HMEM, cache and controller registers](hmem.md) — addresses, cache-way
   reuse and reproducible inspection of the local SDK.
 - [SDK history](history.md) — what earlier public releases expose.
