@@ -42,7 +42,7 @@ suggested testing bit 0. No CPU-specific enable instruction was needed.
 
 | WL82 register | Evidence and interpretation |
 |---|---|
-| `HMEM.CON` `0x01EE0300` | 1 enables the tested mapping. Clearing it does not reliably invalidate translations. |
+| `HMEM.CON` `0x01EE0300` | 1 enables mapping. `0x11` permits [active table writes that refresh both CPU0 translation caches](MMU.md#how-to-refresh-both-paths). |
 | `HMEM.PAGE_END` `0x01EE0304` | Header: “page number - 1”. No adjacent table base field declared. |
 | `C0_CON` / `C1_CON` `0x01EEE000/4` | Bits 1 and 3 participate in holding/releasing a core (`cpu/wl82/debug.c:466–470`, Felucca `chip/fm1_cpu1.h:250–251`). No evidence for translation control. |
 | `CACHE_CON` `0x01EEE008` | Cache operations; no identified translation bit. |

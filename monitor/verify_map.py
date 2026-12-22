@@ -18,10 +18,10 @@ def main():
             raise SystemExit("Unexpected boot CRC")
         OUT.mkdir(exist_ok=True)
         source = OUT / "pair.c"
-        for first in (0, 4095, 8190):
-            source.write_text(f'#define FIRST {first}\n#include "remap.c"\n')
+        for flush, first in ((f, p) for f in (0, 1) for p in (0, 4095, 8190)):
+            source.write_text(f'#define FIRST {first}\n#define TABLE_FLUSH {flush}\n#include "remap.c"\n')
             words = lab.upload(fd, experiment(source))
-            print(f"pages {first}/{first+1}:", *(f"{w:08x}" for w in words), flush=True)
+            print(f"flush={flush} pages {first}/{first+1}:", *(f"{w:08x}" for w in words), flush=True)
             expected = []
             for i in range(3):
                 a, b = 0xac000100 + i*256, 0xbd000100 + i*256

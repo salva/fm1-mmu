@@ -10,6 +10,9 @@
 #ifndef WARM_WRITES
 #define WARM_WRITES 4
 #endif
+#ifndef TABLE_FLUSH
+#define TABLE_FLUSH 0
+#endif
 _Static_assert(FIRST == 0 || (FIRST >= 10 && FIRST <= 8190), "page pair must fit");
 _Static_assert(WARM_WRITES >= 0 && WARM_WRITES <= 4, "four scratch aliases");
 static uint32_t saved[2][34];
@@ -49,12 +52,20 @@ PROBE {
         __asm__ volatile("cli" ::: "memory");
         h[1] = FIRST ? FIRST+1 : 9;
         SYNC();
+#if TABLE_FLUSH
+        h[0] = 0x11;
+        SYNC();
+        table[FIRST] = table[FIRST];
+        SYNC();
+        h[0] = 1;
+#else
         h[0] = 1;
         SYNC();
         for (unsigned i = 6; i < 10; i++) {
             if (base[32*i] != 0xeabcdef0u) errors++;
             else if (i-6 < WARM_WRITES) base[32*i] = 0xeabcdef0u;
         }
+#endif
         SYNC();
         uint32_t low = view[0], edge = view[31], next = view[32];
         if (!errors && low == first && edge == first+31 && next == second &&

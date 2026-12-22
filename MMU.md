@@ -12,6 +12,8 @@ The most important detail is what happens when software changes its mind.
 **Changing the table in SRAM does not necessarily change where the next
 access goes.** On this FM-1, a load through a pointer read the new page
 while a store through that same pointer still modified the old one.
+There is a [tested way to refresh both paths](#how-to-refresh-both-paths):
+enable active table writes and store a halfword to an in-range entry.
 
 This is an experimental reference, based on one instrument running
 [MMU Lab 0.1.1](monitor/README.md), not a vendor specification. “Observed”
@@ -167,7 +169,7 @@ checks the header layout with the pi32v2 compiler.
 
 | Address | SDK field | Behavior |
 |---|---|---|
-| `0x01EE0300` | `JL_HMEM->CON` | Starting from zero, writing 1 enables the tested translation path. Writing 0 disables access through the window. Other control bits remain uncharacterized. |
+| `0x01EE0300` | `JL_HMEM->CON` | Bit 0 enables translation. Bit 4 permits CPU0 active table writes. Bit 5 retains writes but its purpose is unknown. |
 | `0x01EE0304` | `JL_HMEM->PAGE_END` | Inclusive highest virtual page index. Bits 0–12 retained writes; other bits read back zero in the [37 limit tests](monitor/README.md#monitor-011--hmem-measurements). |
 | `0x01EEE244` | `corex2(0)->DBG_MSG` | Latched fault status. Read before clearing or reinitializing the debug hardware. |
 | `0x01EEE340` | `corex2(0)->DBG_EN` | Debug enables, not the translation switch. The monitor reported `0x003F0030`. |
@@ -238,13 +240,103 @@ one intervening write failed; two, three and four passed. The intervening
 addresses could alias one physical frame, so the count relates to virtual
 pages, not simply the number of physical buffers.
 
-The simplest model is separate read and write translation state. It is
-too early to specify the number of hardware entries, associativity,
-replacement algorithm, or a guaranteed invalidation sequence. The probes
-use four read/write aliases to displace old mappings. That is a measured
-workaround for these tests, **not an architectural flush primitive**.
-A successful read is not proof that the next write is safe. Similarly,
-restoring the table in RAM does not prove all cached translations are gone.
+Both paths consult the **same table** on a fresh lookup. They can remember
+different versions of it. This is more state than a combinational address
+translator, but does not require separate permissions or programmable
+read/write destinations. A successful read is not proof that the next
+write is safe.
+
+### Measuring capacity and replacement
+
+[residency.c](monitor/residency.c) first primes both paths on A. It then
+touches 0–8 other virtual pages using only loads or only stores. With HMEM
+off it changes the target entry to B. After re-enabling, a load and a
+store reveal which paths still use A. The other pages alias one frame.
+
+| Intervening traffic | First load selects B | First store selects B |
+|---|---|---|
+| Loads only | 4–8 other pages | Never through 8 |
+| Stores only | Never through 8 | 2–8 other pages |
+
+This held for strides 1, 2, 8, 32 and 64 pages. The result is not just
+a count of elapsed memory operations: revisiting the target immediately
+before the last intervening access kept it resident in these tests.
+
+[policy.c](monitor/policy.c) measures simultaneous residency. Start cold,
+touch the lettered pages in order, then change **one** entry with HMEM
+off. An access using the old frame indicates a surviving translation.
+Replay the whole trace separately for each candidate so one observation
+cannot evict the next. Letters denote virtual pages, not physical frames.
+
+| Path | Trace | Resident pages after trace |
+|---|---|---|
+| Read | ABCD | ABCD |
+| Read | ABCDE | BCDE |
+| Read | ABCDAE | ABDE |
+| Read | ABCDBE, ABCDCE or ABCDDE | BCDE |
+| Write | AB | AB |
+| Write | ABC | BC |
+| Write | ABAC | AC |
+| Write | ABBC | BC |
+
+The effective capacities are **four read translations and two write
+translations**. The traces agreed at strides 1, 3 and 1,024 pages. The
+read result `ABCDAE` distinguishes policies: FIFO would discard A, strict
+LRU would discard B, but hardware discarded **C**. The write traces fit
+two-entry LRU. These results constrain replacement without identifying
+the circuit, associativity or exact algorithm. All four enabled `CON`
+settings (`01`, `11`, `21`, `31` hex) gave the same baseline masks.
+
+### How to refresh both paths
+
+The key is **when the table store occurs**. With translation disabled,
+the table is ordinary SRAM. With translation active, hardware treats
+stores inside the table extent specially.
+
+| `CON` | CPU0 direct halfword store to entry 64 with `PAGE_END=64` |
+|---|---|
+| `0x01` | Invalid write, `DBG_MSG=0x00200000`, even for unchanged data |
+| `0x11` | Succeeds; changing A to B live refreshed both paths in 32/32 trials |
+| `0x21` | Same invalid write as `0x01` |
+| `0x31` | Same successful result as `0x11` |
+
+With `CON=1`, reading entry 64 and writing entry 65 both succeeded.
+This separates protection of the active **table** from permissions on
+the **mapped data**. The same-value tests are in
+[table_access.c](monitor/table_access.c). The failed writes reset the
+monitor; they are excluded from the automated regression run.
+
+For CPU0 with CPU1 held, interrupts masked, `PAGE_END` already set and
+`CON=1`, the tested sequence is:
+
+```c
+/* h and table are volatile uint32_t* and volatile uint16_t* respectively.
+   SYNC() emits pi32v2 csync with a compiler memory clobber. */
+h[0] = 0x11;
+SYNC();
+table[i] = table[i];  /* i <= PAGE_END; a real volatile halfword store */
+SYNC();
+h[0] = 1;
+SYNC();
+```
+
+For a live remap, store the new entry instead of the old one. In the
+same-value test, stale translations were deliberately created *before*
+the sequence. A store to entry 0 or 8191 with the full table active
+refreshed unrelated targets. A read alone, or a store to 8191 with that
+entry outside the active extent, did not. Repeating the victim traces
+with the store inserted left **no observed stale victim** in 42 checks
+per stride. This behaves like a global CPU0 translation flush; it does
+not prove that all cores and bus masters are invalidated.
+
+[control.c](monitor/control.c) also pulsed each bit 1–31 separately
+with bit 0 clear and set, after editing the table while disabled. Only
+bits 4 and 5 of those tested read back set. None of the pulses alone
+refreshed either path. Bit 5 did not change the tested CPU0 capacity,
+replacement or live-edit results. Readback cannot exclude write-only
+commands or effects on other masters. The SDK uses `C0_CON`/`C1_CON`
+bits 1 and 3 for core control, not as documented TLB controls; these
+experiments changed only HMEM registers and scratch RAM.
 
 ## 5. How the result was established
 
@@ -354,10 +446,12 @@ general-purpose live remapping API:
    entries for the virtual pages the experiment will use.
 3. Synchronize, mask interrupts briefly, set the inclusive limit, synchronize,
    write `CON=1`, then synchronize again.
-4. Account for previously cached translations. In the swap experiment,
+4. Account for previously cached translations. In the original swap experiment,
    touch pages 6–9, all backed by a dedicated scratch frame, for both
    reads and writes. Compare markers at the beginning and boundary before
-   the targeted store. Only controlled private scratch pages are involved.
+   the targeted store. The second variant instead performs the active
+   table store above before any virtual access. Both passed all nine
+   targeted stores with the same boundary and neighbor checks.
 5. Synchronize, clear `CON`, synchronize, restore the limit, synchronize
    and re-enable interrupts. Check both direct physical destinations,
    neighbors and status. Restore the saved data and table and verify them.
@@ -368,6 +462,7 @@ Use the [monitor directory](monitor/) on the matching lab firmware:
 python3 lab.py info          # check device and idle state
 python3 lab.py hmem.c        # CON, PAGE_END, DBG_MSG
 python3 verify_map.py        # checked A/B swaps and boot-region checksum
+python3 verify_tlb.py        # 32 control, residency and replacement cases
 python3 flags.py --group 1 read 0 1 2 3 4 5 6 7
 python3 flags.py --group 1 write 0 1 2 3 4 5 6 7
 python3 lab.py sweep.c       # detailed read sweep
@@ -395,7 +490,7 @@ python3 lab.py --acl build/x.c
 
 | Question | What the current evidence permits |
 |---|---|
-| Is there an explicit invalidate command? | None demonstrated. A control toggle alone was insufficient. |
+| Is there a dedicated invalidate instruction? | Unknown. A store to the active table with `CON=0x11` refreshed both CPU0 paths. A control toggle alone was insufficient. |
 | Can CPU1 or DMA use this window? | Untested. CPU0 instruction fetch failed for all eight upper-bit settings. |
 | Can existing direct SRAM pointers be redirected? | The tested direct pointer stayed fixed. The proven mechanism is a separate virtual window. |
 | What do the higher entry bits do? | No established permission, cache, external-memory or execute attributes. |
