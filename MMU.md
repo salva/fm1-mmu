@@ -1,6 +1,6 @@
 # How the FM-1 memory management unit works
 
-**JieLi AC791N / WL82 · CPU0 data accesses · bench revision 2026-12-22**
+**JieLi AC791N / WL82 · CPU0 and DCP · bench revision 2026-12-22**
 
 The FM-1 can make two scattered pieces of internal SRAM look contiguous
 to a program. It can also make two pointers refer to the same storage.
@@ -18,7 +18,9 @@ enable active table writes and store a halfword to an in-range entry.
 This is an experimental reference, based on one instrument running
 [MMU Lab 0.1.1](monitor/README.md), not a vendor specification. “Observed”
 means measured on that instrument. The model below explains those results;
-it does not assume the same behavior for instruction fetches, CPU1 or DMA.
+it does not assume the same behavior for instruction fetches, CPU1 or
+all peripherals. The [DCP copy engine](#hardware-copies-across-page-boundaries)
+also translates addresses, but can disagree with CPU0 after a table edit.
 
 ## 1. Three things to keep separate
 
@@ -160,6 +162,31 @@ instruction fetches cannot reach this window in the tested configuration.
 That differs from a per-page execute-disable flag: no setting made the
 same virtual code callable. Other control modes remain untested.
 
+### Could a processor setting change the meaning of bits 15:13?
+
+[attributes.c](monitor/attributes.c) holds the virtual page (600) and
+physical frame (`0xA20`) fixed. It installs each of the eight patterns
+using an active table write before switching to the requested mode.
+Each case checks 32 words, changes word 11, checks the virtual and direct
+results, and inspects the entry after both the reads and the store.
+
+| Control varied | What actually changed | Result |
+|---|---|---|
+| `HMEM.CON` 1, `0x11`, `0x21`, `0x31` × CPU0 `EMU_CON` at `0x01EEF0D0` | All 16 combinations read back as requested. `EMU_CON` was `0x0B`, `0x0F`, `0x10B` or `0x10F` (SDK divide and watchpoint trap controls). | All 128 entry cases read and wrote the expected data. No visible entry updates. |
+| `C0_CON` at `0x01EEE000`, bits 4–23 individually ORed into the initial value | Readback stayed `0x01000000`. | No observed effect. This does **not** test 20 confirmed CPU modes. |
+| `DBG_EN` at `0x01EEE340`, requesting bits 7 and 9 separately and together | Readback stayed `0x003F0030` despite using the BSP debug write protocol. | The `DBG_MSG` CPU0 MMU status masks do not act as matching writable enables here. |
+
+Bits 1 and 3 of the core controls participate in stopping/starting cores.
+The low nibble and upper byte of `C0_CON` were excluded. The tests do
+not cover arbitrary CPU states, instruction fetch in alternate modes,
+or all possible combinations of processor flags.
+
+The [replacement replay](monitor/policy.c) also gave the same ten
+resident-page masks across all 32 combinations of HMEM mode and upper
+entry pattern (42 observations each). There was no sign of pinning or
+translation-cache bypass when all test pages carried the same pattern.
+Mixed-priority pages and access latency remain untested.
+
 ## 3. Registers and table size
 
 The relevant registers are 32-bit memory-mapped words in the WL82 CPU
@@ -173,7 +200,7 @@ checks the header layout with the pi32v2 compiler.
 | `0x01EE0304` | `JL_HMEM->PAGE_END` | Inclusive highest virtual page index. Bits 0–12 retained writes; other bits read back zero in the [37 limit tests](monitor/README.md#monitor-011--hmem-measurements). |
 | `0x01EEE244` | `corex2(0)->DBG_MSG` | Latched fault status. Read before clearing or reinitializing the debug hardware. |
 | `0x01EEE340` | `corex2(0)->DBG_EN` | Debug enables, not the translation switch. The monitor reported `0x003F0030`. |
-| `0x01EEE378`, `0x01EEE37C` | `PRP_MMU_ERR_WID`, `PRP_MMU_ERR_RID` | Peripheral write/read error IDs according to the SDK; no peripheral mapping test yet. |
+| `0x01EEE378`, `0x01EEE37C` | `PRP_MMU_ERR_WID`, `PRP_MMU_ERR_RID` | Peripheral write/read error IDs according to the SDK; not needed for successful DCP copies. |
 
 With `N` virtual pages, use `PAGE_END = N - 1`. Thus **zero means one
 page when enabled**, not “off”. With limit zero the word at `+124`
@@ -409,6 +436,68 @@ where the compact build has none, and moves the `frame` routine from
 not HMEM page touches. The changed timing and instruction layout make
 the builds different experiments; neither proves a TLB invalidation.
 
+### Hardware copies across page boundaries
+
+The **DCP** is a hardware copy engine. CPU0 supplies a descriptor; the
+engine reads the source and writes the destination. The SDK's `cpu.a`
+member `dma.c.o`, function `dma_copy`, uses `JL_DCP` (`0x41300` control,
+`0x41304` descriptor address), not the `JL_DMA` priority registers.
+[dcp.c](monitor/dcp.c) uses a 32-byte-aligned descriptor beginning with
+four words: byte count, source, zero, destination. The descriptor itself
+is in direct SRAM. This distinction matters: the tests establish
+translation of **payload** addresses, not descriptor fetches.
+
+Direct → direct, virtual → direct, direct → virtual and virtual → virtual
+128-byte copies all worked. To distinguish translating just the starting
+address from translating across pages, the next test made the source and
+destination cross boundaries at **different points in one descriptor**:
+
+| Bytes in transfer | Physical source | Physical destination |
+|---|---|---|
+| 0–63 | `0x01C48040` | `0x01C58020` |
+| 64–95 | `0x01C4A000` | `0x01C58060` |
+| 96–127 | `0x01C4A020` | `0x01C5A000` |
+
+The source starts at virtual page 704 + 64 bytes, the destination at
+page 706 + 32 bytes. Each next frame base is 8 KiB away. All 32 combinations
+of the four HMEM modes and eight upper-bit patterns copied the expected
+words, with neighboring words and entries unchanged. The engine can
+therefore copy across fragmented SRAM using one contiguous virtual range.
+This result concerns DCP only, not USB, audio or other DMA engines.
+
+#### CPU0 and DCP can see different mappings
+
+1. Prime CPU0's load and store translations on the first source and
+   destination frames. Verify the store through the direct address.
+2. Disable HMEM, change both entries to the second frames and re-enable
+   **without** an active table store. Issue a DCP copy.
+3. Check both physical destinations, then repeat the CPU0 load and store.
+
+With both endpoints virtual, DCP copied the new source (`CAFE0000`) to
+the new destination. CPU0 still read `ACED0000` from the old source and
+its marker `12345678` landed in the old destination. Direct endpoint
+controls and all four modes agreed. Thus DCP did not reuse CPU0's stale
+translations. This leaves open a separate peripheral cache versus a
+fresh lookup on each transfer. Do not infer cross-master coherence from
+a successful CPU0 access.
+
+An earlier build sometimes sent the CPU0 store to the new destination.
+Changing address selection changed the generated code. The final driver
+checks that the four endpoint variants differ **only in one selector
+byte**. They agree on the stale CPU0 result. The cause of the earlier
+build sensitivity remains unresolved.
+
+#### A completion flag is not proof of a table write
+
+[dcp_table.c](monitor/dcp_table.c) transferred one aligned word directly
+to or from entries 704/705. With `PAGE_END=703`, DCP changed the word
+from `19001900` to `1B001B00`. With limit 704 or 705, the **entire word**
+remained unchanged. Reads returned the original value at all three limits.
+All four HMEM modes gave the same results, including `0x31`. DCP reported
+`0x8B` and final `DBG_MSG` was zero even for the ineffective writes.
+Bit 4's CPU0 table-write behavior does not extend to DCP, and bit 5
+did not grant DCP write access either.
+
 ## 6. Faults and recovery
 
 An out-of-range access and an invalid entry did **not** give the same
@@ -463,6 +552,7 @@ python3 lab.py info          # check device and idle state
 python3 lab.py hmem.c        # CON, PAGE_END, DBG_MSG
 python3 verify_map.py        # checked A/B swaps and boot-region checksum
 python3 verify_tlb.py        # 32 control, residency and replacement cases
+python3 verify_attributes.py # 147 CPU control, replacement and DCP cases
 python3 flags.py --group 1 read 0 1 2 3 4 5 6 7
 python3 flags.py --group 1 write 0 1 2 3 4 5 6 7
 python3 lab.py sweep.c       # detailed read sweep
@@ -491,7 +581,7 @@ python3 lab.py --acl build/x.c
 | Question | What the current evidence permits |
 |---|---|
 | Is there a dedicated invalidate instruction? | Unknown. A store to the active table with `CON=0x11` refreshed both CPU0 paths. A control toggle alone was insufficient. |
-| Can CPU1 or DMA use this window? | Untested. CPU0 instruction fetch failed for all eight upper-bit settings. |
+| Can CPU1 or DMA use this window? | DCP payload reads and writes work. CPU1 and other DMA engines remain untested. |
 | Can existing direct SRAM pointers be redirected? | The tested direct pointer stayed fixed. The proven mechanism is a separate virtual window. |
 | What do the higher entry bits do? | No established permission, cache, external-memory or execute attributes. |
 | Can a fault be resumed, or can tasks have separate address spaces? | No demonstrated retry mechanism, address-space identifier, context switch or per-task isolation. |

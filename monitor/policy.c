@@ -11,6 +11,10 @@
 #ifndef STEP
 #define STEP 1
 #endif
+#ifndef ATTR
+#define ATTR 0
+#endif
+_Static_assert(ATTR >= 0 && ATTR < 8, "upper PTE bits");
 _Static_assert(STEP > 0 && 32 + 4*STEP < 8191, "five pages");
 #define SYNC() __asm__ volatile("csync" ::: "memory")
 PROBE {
@@ -31,7 +35,8 @@ PROBE {
         for (int r = -2; r < (int)size; r++) {
             unsigned mask = 0;
             for (unsigned victim = 0; victim <= size; victim++) {
-                for (unsigned j = 0; j <= size; j++) table[32+j*STEP] = 0x1900;
+                for (unsigned j = 0; j <= size; j++)
+                    table[32+j*STEP] = 0x1900 | (ATTR << 13);
                 *a = 100; *b = 200;
                 SYNC();
                 __asm__ volatile("cli" ::: "memory");
@@ -51,7 +56,7 @@ PROBE {
                 }
                 h[0] = 0;
                 SYNC();
-                table[32+victim*STEP] = 0x1b00;
+                table[32+victim*STEP] = 0x1b00 | (ATTR << 13);
                 SYNC();
                 h[0] = MODE;
                 SYNC();

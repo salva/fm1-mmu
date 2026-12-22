@@ -116,4 +116,6 @@ can lose earlier faults.
 The idle monitor reported zero control, page limit and fault status.
 The [A → B → A trials](bench.md) changed the backing storage at a fixed
 address. [CPU0 instruction fetch failed across all eight attribute settings](MMU.md#do-entries-carry-read-only-or-execute-permissions).
-CPU1 and DMA remain open.
+The [DCP copy engine](MMU.md#hardware-copies-across-page-boundaries) translated
+both source and destination across page boundaries. CPU1 and other DMA
+engines remain open.
