@@ -1,5 +1,9 @@
 # FM-1 / AC791N (WL82) memory translation investigation
 
+**[Read the MMU reference](MMU.md)** for the address translation model,
+worked examples, register and fault semantics, and the full-window test
+discrepancy. This page indexes the research and build tools.
+
 **Confirmed on hardware: CPU0 can read and write internal SRAM through a
 programmable virtual window at `0x01D00000`.** See [bench results](bench.md)
 for the table format, translation caching, recovery and limitations.

@@ -1,0 +1,345 @@
+# How the FM-1 memory management unit works
+
+**JieLi AC791N / WL82 · CPU0 data accesses · bench revision 2026-12-22**
+
+The FM-1 can make two scattered pieces of internal SRAM look contiguous
+to a program. It can also make two pointers refer to the same storage.
+The hardware does this through a **second address range** starting at
+`0x01D00000`. Software chooses which 128-byte piece of SRAM appears at
+each position in that range. The original SRAM addresses still work.
+
+The most important detail is what happens when software changes its mind.
+**Changing the table in SRAM does not necessarily change where the next
+access goes.** On this FM-1, a load through a pointer read the new page
+while a store through that same pointer still modified the old one.
+
+This is an experimental reference, based on one instrument running
+[MMU Lab 0.1.1](monitor/README.md), not a vendor specification. “Observed”
+means measured on that instrument. The model below explains those results;
+it does not assume the same behavior for instruction fetches, CPU1 or DMA.
+
+## 1. Three things to keep separate
+
+| Name | What it is | Where it lives |
+|---|---|---|
+| **Frame** | A physical block of 128 bytes that holds data. | Main SRAM, `0x01C00000`–`0x01C7FFFF` |
+| **Virtual page** | A 128-byte address range through which the CPU can access a frame. | HMEM window, `0x01D00000`–`0x01DFFFFF` |
+| **Page table** | An array of 16-bit entries, one per virtual page, that selects the frame. | At the beginning of that same SRAM, starting at `0x01C00000` |
+
+A fourth component, the **translation lookaside buffer** (TLB), remembers
+recent translations. The SDK calls the SRAM reservation `TLB_SIZE`. This
+document calls the large software-written array the *page table* and uses
+*translation cache* or *TLB* for the smaller state that survives table edits.
+That distinction is useful even though the hardware's internal implementation
+is undocumented.
+
+```text
+CPU0 uses a direct pointer 0x01C4A1B4 ───────────────────────────┐
+                                                               │
+CPU0 uses a virtual pointer 0x01D00034                          │
+                  │                                            │
+                  ├── virtual page 0                           │
+                  │     cached translation, or                 │
+                  │     table[0] = 0x1943 → frame 0x943        │
+                  │                         base 0x01C4A180    │
+                  └── byte offset 0x34 ────────────────┐        │
+                                                      ▼        ▼
+                                           same SRAM word 0x01C4A1B4
+```
+
+The virtual window is 1 MiB wide. The SRAM range is only 512 KiB, and
+the table, stacks, code and other allocations consume part of it. **There
+is no extra megabyte of storage.** Different pages can select the same
+frame. In the eviction tests four virtual pages selected the same scratch
+word. Conversely, physical frames need not be adjacent for their virtual
+pages to be adjacent.
+
+## 2. What the hardware looks up
+
+For an address `V` inside the window:
+
+```text
+relative address:    V - 0x01D00000
+
+                     19                 7 6             0
+                     +-------------------+---------------+
+                     | virtual page (13) | offset (7)    |
+                     +-------------------+---------------+
+
+page index:          i = (V - 0x01D00000) >> 7
+byte offset:         d = V & 0x7F
+entry address:       0x01C00000 + 2*i
+```
+
+The **working entry format** for SRAM is:
+
+```text
+ 15       13 12 11                                      0
+ +----------+--+-----------------------------------------+
+ | unknown  | V|            SRAM frame number            |
+ +----------+--+-----------------------------------------+
+```
+
+| Bits | Meaning supported by the experiments |
+|---|---|
+| 11:0 | Frame number relative to `0x01C00000`, in units of 128 bytes. The encoding spans 4,096 frames; not all are free or individually tested. |
+| 12 | Working valid bit, mask `0x1000`. An entry with this bit set worked. The same frame with no flag, or only bit 13, 14 or 15, caused a CPU0 MMU read fault. |
+| 15:13 | Unknown. Keep zero in the demonstrated format. Testing these alone does not establish their meaning with bit 12 set. |
+
+For a **fresh lookup** of a valid entry `E`, the model predicts:
+
+```text
+physical address = 0x01C00000 + ((E & 0x0FFF) << 7) + d
+```
+
+The inverse, for an aligned internal SRAM frame base `P`, is
+`E = 0x1000 | ((P - 0x01C00000) >> 7)`. This is an encoding rule, not
+an allocator: the caller must already own the complete aligned frame.
+The examples use native little-endian 16-bit table accesses.
+
+### Worked example: why one more word can move a long way
+
+Put `0x1943` in entry 0 and `0x1C3D` in entry 1. These point to frames
+`0x943` and `0xC3D`, the two backing pages used in [remap.c](monitor/remap.c).
+
+| CPU address | Page | Offset | Direct SRAM address |
+|---|---:|---:|---|
+| `0x01D00000` | 0 | `0x00` | `0x01C4A180` |
+| `0x01D00034` | 0 | `0x34` | `0x01C4A1B4` |
+| `0x01D0007C` | 0 | `0x7C` | `0x01C4A1FC` |
+| `0x01D00080` | 1 | `0x00` | `0x01C61E80` |
+
+At `+124` a 32-bit word occupies the last four bytes of page 0. The next
+aligned word starts at `+128`: the offset wraps to zero and the hardware
+uses **the next table entry**, not the next physical frame. Swapping the
+entries and refreshing the translations reverses the order without moving
+the two buffers. This is the basis of the A → B → A test below.
+
+## 3. Registers and table size
+
+The relevant registers are 32-bit memory-mapped words in the WL82 CPU
+control block. No special CPU instruction was needed to enable the tested
+mapping. Addresses come from the SDK's `asm/csfr.h`; [audit.py](audit.py)
+checks the header layout with the pi32v2 compiler.
+
+| Address | SDK field | Behavior |
+|---|---|---|
+| `0x01EE0300` | `JL_HMEM->CON` | Starting from zero, writing 1 enables the tested translation path. Writing 0 disables access through the window. Other control bits remain uncharacterized. |
+| `0x01EE0304` | `JL_HMEM->PAGE_END` | Inclusive highest virtual page index. Bits 0–12 retained writes; other bits read back zero in the [37 limit tests](monitor/README.md#monitor-011--hmem-measurements). |
+| `0x01EEE244` | `corex2(0)->DBG_MSG` | Latched fault status. Read before clearing or reinitializing the debug hardware. |
+| `0x01EEE340` | `corex2(0)->DBG_EN` | Debug enables, not the translation switch. The monitor reported `0x003F0030`. |
+| `0x01EEE378`, `0x01EEE37C` | `PRP_MMU_ERR_WID`, `PRP_MMU_ERR_RID` | Peripheral write/read error IDs according to the SDK; no peripheral mapping test yet. |
+
+With `N` virtual pages, use `PAGE_END = N - 1`. Thus **zero means one
+page when enabled**, not “off”. With limit zero the word at `+124`
+worked and `+128` faulted. With limit one, `+128` accessed the second
+frame. Limit, entry validity and global enable are three distinct controls.
+
+| `PAGE_END` | Pages | Table bytes | Virtual span |
+|---:|---:|---:|---:|
+| `0x0000` | 1 | 2 | 128 B |
+| `0x0001` | 2 | 4 | 256 B |
+| `0x0FFF` | 4,096 | 8 KiB | 512 KiB |
+| `0x1FFF` | 8,192 | 16 KiB | 1 MiB |
+
+The final entry starts at `0x01C03FFE`. The last virtual page starts at
+`0x01DFFF80`. The full table occupies 128 SRAM frames, leaving at most
+496 KiB of main SRAM before other uses. The table base worked as shown;
+the public WL82 header exposes **no table relocation register**. This does
+not prove that relocation is impossible.
+
+The SDK's flash and SDRAM linker scripts reserve 8 and 16 KiB respectively
+when `CONFIG_MMU_ENABLE` is **defined**, even as zero. They move the start
+of normal SRAM allocations; they do not populate the table or enable HMEM.
+The monitor tested the full range without external SDRAM. In the
+[audited G1 build](README.md#reproduce-the-offline-audit), 8,180 of the
+first 8,192 bytes already contain code or data. The monitor deliberately
+keeps the first 16 KiB clear. A table cannot be inserted into G1 in place.
+
+## 4. What changes when a mapping is edited
+
+Think of a memory access as asking two questions: **which frame?** and
+**what data is in that frame?** A translation cache remembers the answer
+to the first question. This matters independently of the data cache.
+
+1. The test read a virtual page mapped to A.
+2. With translation disabled, it changed the entry to B and changed the
+   marker in A. It synchronized and re-enabled translation.
+3. The next load through the virtual address returned **A's new marker**.
+   The data was current, but the choice of frame was stale.
+4. After enough other virtual pages had been touched, the same load
+   returned B's marker. Mapping it back repeated the effect.
+
+This rules out merely re-reading the old data value. It is consistent
+with cached translations surviving `CON=0`, table writes, `csync`, and
+`CON=1`, even between separate uploads. `volatile` controls compiler
+accesses. Neither it nor the observed synchronization sequence provides
+a demonstrated TLB flush.
+
+### Reads and writes can disagree
+
+The strongest evidence is a store to virtual offset `+52` in the second
+round of the swap. The virtual reads correctly selected B. The store
+should have changed B's word to `0xCC000051`. Inspecting SRAM directly:
+
+| Intervening accesses to other virtual pages | A at `+52` | B at `+52` |
+|---|---|---|
+| Four reads, no intervening writes | `0xCC000051` (wrong destination) | `0xBD00020D` (unchanged) |
+| Four reads and four intervening writes | A's original marker | `0xCC000051` (expected destination) |
+
+The observed thresholds were **four distinct intervening pages for loads**
+and **two for stores** in the tested sequences. Three consecutive reads
+were insufficient. Four worked at strides of 1, 2 and 4 pages. A single
+read at stride 4 or 8 failed to displace the target. For stores, zero or
+one intervening write failed; two, three and four passed. The intervening
+addresses could alias one physical frame, so the count relates to virtual
+pages, not simply the number of physical buffers.
+
+The simplest model is separate read and write translation state. It is
+too early to specify the number of hardware entries, associativity,
+replacement algorithm, or a guaranteed invalidation sequence. The probes
+use four read/write aliases to displace old mappings. That is a measured
+workaround for these tests, **not an architectural flush primitive**.
+A successful read is not proof that the next write is safe. Similarly,
+restoring the table in RAM does not prove all cached translations are gone.
+
+## 5. How the result was established
+
+### Fixed address, different backing
+
+The [verification driver](monitor/verify_map.py) ran the same three rounds
+at page pairs 0/1, 4095/4096 and 8190/8191. They sample the beginning, the
+512 KiB boundary and the end. In each round it seeded A and B through their
+direct addresses, changed the order of the entries and read through the
+same virtual pointer. The patterns changed every round:
+
+| Round | Page order | Word at `+0` | Word at `+124` | Word at `+128` | Store at `+52` reached |
+|---|---|---|---|---|---|
+| 1 | A, B | `AC000100` | `AC00011F` | `BD000100` | A |
+| 2 | B, A | `BD000200` | `BD00021F` | `AC000200` | B |
+| 3 | A, B | `AC000300` | `AC00031F` | `BD000300` | A |
+
+All nine checked stores went to their intended physical word using the
+four-alias sequence. Other words and adjacent canaries matched. The test
+restored the scratch data and affected table entries. This distinguishes
+translation from simple copying, fixed mirroring or a permission check.
+
+### Full-window read sweep and a reproducible discrepancy
+
+[sweep.c](monitor/sweep.c) fills 512 scratch frames starting at `0x01C40000`
+with distinct word markers. It checks all 32 aligned words of each of the
+8,192 virtual pages, twice. For page `i` the two scratch frame indices are:
+
+```text
+pass 1: i mod 512
+pass 2: 32 * floor(i / 512) + ((i + 17) mod 32)
+```
+
+The pair uniquely identifies `i`: the first gives the low nine bits and
+the second contains the high four. A fixed alias between two virtual page
+indices cannot satisfy both passes. Each run compares **524,288 words**.
+This tests the virtual index range against 64 KiB of physical backing,
+not every possible physical frame.
+
+Two builds gave different results in [eight alternating pairs](monitor/compare_sweeps.py):
+
+| Build | Runs with mismatches | Observed result per run |
+|---|---:|---|
+| Compact, 520 bytes | 8/8 | 32 mismatches; first at comparison `0x5EFE0` (zero-based) |
+| Extra diagnostics, 632 bytes | 0/8 | All comparisons passed |
+
+The compact build's first mismatch decodes to **pass 2, page `0xF7F`
+(3967), offset 0, virtual address `0x01D7BF80`**. The expected table
+entry is `0x18F0` at `0x01C01EFE`, selecting `0x01C47800`. Changing the
+batch size from 32 to 16 or 64 pages, or the second-pass shift from 17
+to 16 or 18, did not move the first mismatch in follow-up compact runs.
+The latter changes which physical frame is expected.
+
+The compact build captured the count and first index, **not the values or
+last index**. We cannot conclude that all 32 errors were contiguous. The
+diagnostic build records those details on error, but it never reproduced
+the error. Both reported zero restoration errors, zero final HMEM registers
+and clear final debug status. This is an unresolved build-dependent result,
+not evidence of a permanently defective page. The next discriminating
+test is to preserve the compact load loop and trace its returned words
+independently of its comparison and counting code.
+
+## 6. Faults and recovery
+
+An out-of-range access and an invalid entry did **not** give the same
+status. These are the observed CPU0 read cases, with the monitor's debug
+configuration:
+
+| Condition | `DBG_MSG` | Interpretation from the SDK |
+|---|---:|---|
+| HMEM disabled, read window base | `0x00100000` | CPU0 invalid read |
+| HMEM enabled, address beyond `PAGE_END` | `0x00100000` | CPU0 invalid read |
+| In range, tested entry missing bit 12 | `0x00000080` | CPU0 MMU read exception |
+| Other candidate bases `0x00400000`, `0x01000000`, `0x01800000` | `0x00000010` | AXI invalid read |
+
+The SDK names additional MMU status bits: peripheral read/write 1/3,
+CPU1 read/write 6/8 and CPU0 read/write 7/9. `0x3CA` selects all six
+status bits, **not** the invalid-bus cases above. The peripheral ID
+registers do not establish that DMA uses the same translations. Hardware
+write-range guards, PC limits and stack limits are separate mechanisms.
+
+The monitor records an exception and **resets**, rather than repairing
+the entry and retrying the instruction. Nine fault resets returned to the
+monitor. A deliberate stall also recovered via watchdog; the last crash
+count did not advance. A retained crash may therefore describe an earlier
+experiment. The reported PC can reflect deferred fault delivery; do not
+take it as the failing virtual address. See [recovery notes](bench.md#recovery).
+
+## 7. Reading the experiments as a programming sequence
+
+The following describes the controlled, single-core bench setup, not a
+general-purpose live remapping API:
+
+1. Keep the table, monitor code, stack and test frames in disjoint direct
+   SRAM ranges. Start with `CON`, `PAGE_END` and `DBG_MSG` clear.
+2. Save the original words. Fill known frames and install native halfword
+   entries for the virtual pages the experiment will use.
+3. Synchronize, mask interrupts briefly, set the inclusive limit, synchronize,
+   write `CON=1`, then synchronize again.
+4. Account for previously cached translations. In the swap experiment,
+   touch pages 6–9, all backed by a dedicated scratch frame, for both
+   reads and writes. Compare markers at the beginning and boundary before
+   the targeted store. Only controlled private scratch pages are involved.
+5. Synchronize, clear `CON`, synchronize, restore the limit, synchronize
+   and re-enable interrupts. Check both direct physical destinations,
+   neighbors and status. Restore the saved data and table and verify them.
+
+Use the [monitor directory](monitor/) on the matching lab firmware:
+
+```sh
+python3 lab.py info          # check device and idle state
+python3 lab.py hmem.c        # CON, PAGE_END, DBG_MSG
+python3 verify_map.py        # checked A/B swaps and boot-region checksum
+python3 lab.py sweep.c       # detailed read sweep
+python3 compare_sweeps.py    # deliberately reproduces the discrepancy; exits 1 on mismatch
+```
+
+`verify_map.py` expects this instrument's boot CRC. The sweep's first
+seven output words are comparison count, mismatch count, first bad index
+(`FFFFFFFF` if none), restoration error count, final `CON`, `PAGE_END`
+and `DBG_MSG`. The detailed build adds expected, actual, reread, direct
+word, entry and last bad index. The test suite is specific to the monitor
+memory layout. No bootloader modification is needed.
+
+## 8. What is still unknown
+
+| Question | What the current evidence permits |
+|---|---|
+| Is there an explicit invalidate command? | None demonstrated. A control toggle alone was insufficient. |
+| Can CPU1, DMA or the instruction unit use this window? | Only CPU0 aligned data loads and stores are demonstrated. Separate fault labels are not a functional test. |
+| Can existing direct SRAM pointers be redirected? | The tested direct pointer stayed fixed. The proven mechanism is a separate virtual window. |
+| What do the higher entry bits do? | No established permission, cache, external-memory or execute attributes. |
+| Can a fault be resumed, or can tasks have separate address spaces? | No demonstrated retry mechanism, address-space identifier, context switch or per-task isolation. |
+| Is this ready for arbitrary remapping? | The read/write coherency issue and compact-sweep discrepancy remain open. |
+
+The closest public comparison is the [WL83 allocator](related.md). It
+suggested the page size and table width, but its valid bit is 15, its
+window starts at `0x00400000`, and it programs table bounds differently.
+Those are **not WL82 settings**. For traceability see the [WL82 register
+sources](hmem.md), [SDK revisions](history.md), [original bench log](bench.md)
+and [memory map analysis](translation.md).
