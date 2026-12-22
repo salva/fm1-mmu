@@ -1,7 +1,10 @@
 # AC791N / WL82: can the FM-1 redirect an address to different memory?
 
-**No demonstrated programmable remap of ordinary internal SRAM, in either
-direction.** Treat SRAM pointers as fixed for FM-1 software. The WL82 SDK
+**Update:** [Hardware tests](bench.md) now demonstrate a separate virtual
+window backed by internal SRAM. Remapping an existing physical SRAM pointer
+is still unproven. The following is the original pre-bench analysis.
+
+The WL82 SDK
 does show a second address convention for external RAM, and FM-1 measurements
 show that cache storage can become usable RAM. Neither demonstrates that a
 chosen address can be switched between two backing pages. The scope of any

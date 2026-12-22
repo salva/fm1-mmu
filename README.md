@@ -1,14 +1,12 @@
 # FM-1 / AC791N (WL82) memory translation investigation
 
-**The WL82 SDK anticipates an MMU, but there is no verified recipe here for
-remapping FM-1 SRAM.** Its linker reserves table space and its fault decoder
-distinguishes MMU faults from range violations. Neither establishes that the
-unit is active, which addresses it covers, or whether faults are restartable.
-The [USB lab monitor](monitor/README.md) was installed and tested on the
-FM-1. See its bench log for register readings. The earlier standalone LCD
-diagnostic has only been built.
+**Confirmed on hardware: CPU0 can read and write internal SRAM through a
+programmable virtual window at `0x01D00000`.** See [bench results](bench.md)
+for the table format, translation caching, recovery and limitations.
+Run `python3 verify_map.py` in `monitor/` on the instrument running the
+[USB lab monitor](monitor/README.md). G1 itself uses the table space.
 
-## Strongest lead
+## From linker reservations to hardware
 
 **Measured on the FM-1:** `HMEM.PAGE_END` retains exactly bits 0–12
 with `CON=0` ([37 trials](monitor/README.md#monitor-011--hmem-measurements)).
@@ -22,29 +20,25 @@ uses a table of 16-bit entries and 128-byte pages. That gives a new
 interpretation of WL82's `0x1000 * 2`: **one entry per page**, rather than
 two tables for two cores. With those assumptions:
 
-| WL82 linker mode | Reserved | Hypothetical entries | Virtual coverage |
+| WL82 linker mode | Reserved | Entries | Virtual coverage |
 |---|---:|---:|---:|
 | Flash execution (SFC) | 8 KiB | 4,096 | 512 KiB |
 | SDRAM execution | 16 KiB | 8,192 | 1 MiB |
 
-512 KiB matches the main SRAM window exactly. This is a useful hypothesis,
-not independent evidence for 128-byte pages. A virtual window backed by a
-pool of SRAM pages would also differ from redirecting existing SRAM pointers.
+The FM-1 tests used both table sizes' address ranges without SDRAM.
+The virtual window is separate from the original SRAM pointers.
 WL83 has different registers; its initialization sequence does not apply
 directly. `CONFIG_MMU_ENABLE` is a **definedness** test in WL82's linker
 scripts (even defining it as `0` reserves space), not an initialization API.
 
-## What might switch translation on?
+## What switches translation on?
 
-**No confirmed WL82 CPU instruction, status flag or register bit yet.**
-The best lead is a shared memory-mapped hardware block rather than a
-per-core flag. The [WL83 initialization code](related.md#what-the-wl83-allocator-actually-does)
-sets bit 0 of `JL_MMU->CON` **after** installing the table bounds. That
-is evidence for WL83 only. WL82's register layout differs.
+The [WL83 initialization code](related.md#what-the-wl83-allocator-actually-does)
+suggested testing bit 0. No CPU-specific enable instruction was needed.
 
 | WL82 register | Evidence and interpretation |
 |---|---|
-| `HMEM.CON` `0x01EE0300` | Best candidate. No bit definitions found. Bit 0 is a hypothesis from WL83, not a verified WL82 enable. |
+| `HMEM.CON` `0x01EE0300` | 1 enables the tested mapping. Clearing it does not reliably invalidate translations. |
 | `HMEM.PAGE_END` `0x01EE0304` | Header: “page number - 1”. No adjacent table base field declared. |
 | `C0_CON` / `C1_CON` `0x01EEE000/4` | Bits 1 and 3 participate in holding/releasing a core (`cpu/wl82/debug.c:466–470`, Felucca `chip/fm1_cpu1.h:250–251`). No evidence for translation control. |
 | `CACHE_CON` `0x01EEE008` | Cache operations; no identified translation bit. |
@@ -115,7 +109,6 @@ value. The SDK prints the peripheral write ID even for a write-limit error
 `debug_init` and Felucca's `fm1_guard.h` clear debug state; a later reading
 can lose earlier faults.
 
-The live monitor reported zero control, page limit and fault status.
-The next unresolved question is which address window, if any, is translated.
-The decisive result would be a controlled
-change in backing storage at one fixed virtual address.
+The idle monitor reported zero control, page limit and fault status.
+The [A → B → A trials](bench.md) changed the backing storage at a fixed
+address. CPU1, DMA and instruction fetch remain open.
