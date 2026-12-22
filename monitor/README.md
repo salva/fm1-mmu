@@ -49,6 +49,11 @@ host-selected entry address. A stale transfer expires after five seconds.
 
 ## Build and recovery on the lab host
 
+The packaging and restoration paths below refer to the original lab
+workspace. The companion checkout, reviewed OTA loader and private
+backup are not part of this repository. For a standalone checkout set
+`FM1_BSP` and `FM1_OTA` to the external BSP directory and loader file.
+
 `python3 build.py` uses the toolchain and SDK from the [offline audit](../README.md#reproduce-the-offline-audit),
 `repos/h1/base/bsp` at `078a38ea`, and the reviewed G1 `loader/ota.bin`.
 Override `FM1_BSP`, `FM1_OTA`, `JIELI_TOOLCHAIN` and `AC79_SDK` as needed.

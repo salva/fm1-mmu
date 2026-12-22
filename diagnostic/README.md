@@ -6,11 +6,11 @@
 
 ## Build and inspect
 
-Standalone PI32v2 application for the FM-1 panel. Build from the companion root
+Standalone PI32v2 application for the FM-1 panel. Build from the repository root
 on Linux with `sh` and `awk`:
 
 ```sh
-cd repos/fm1-mmu/diagnostic
+cd diagnostic
 sh build.sh          # build/base/app.bin (nine registers; HMEM OFF)
 sh build.sh --hmem   # optional, separate build/hmem/app.bin (eleven registers)
 ```

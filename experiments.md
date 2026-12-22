@@ -9,7 +9,7 @@ offline investigation, use the [ELF audit](README.md#reproduce-the-offline-audit
 
 ## Before a run
 
-Run commands from `repos/fm1-mmu/monitor/` on the Linux lab host. Use
+Run commands from `monitor/` on the Linux lab host. Use
 one client at a time. Check `python3 lab.py info`, `python3 lab.py head`,
 `python3 lab.py crash` and `python3 lab.py hmem.c`. On this instrument:
 

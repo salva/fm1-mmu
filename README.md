@@ -77,16 +77,21 @@ table bounds. Its initialization sequence is not a WL82 programming rule.
 
 ## Reproduce the offline audit
 
-Run here with Python 3, GNU `readelf`, the same AC79 SDK and JieLi tools
-as H1, and one or more already-built ELFs. The optional diagnostic
-builds also need the [BSP](diagnostic/README.md). Run from
-`repos/fm1-mmu/`, adjusting paths to the actual builds:
+This repository contains the research subtree and its history. Older
+notes refer to its original location (`repos/fm1-mmu/`); that directory
+is now the repository root. The SDK, toolchain, BSP, firmware images
+and device backups are external inputs. The lab-specific defaults in
+the scripts can be overridden with absolute paths.
+
+Run from the repository root with Python 3, GNU `readelf`, the
+[AC79 SDK](history.md), JieLi tools and one or more existing ELFs.
+The optional diagnostic builds also need [felucca-bsp](https://github.com/hugelton/felucca-bsp/tree/078a38ea46bfe5a255b427d126878294a0b05db3).
 
 ```sh
-base=/home/salva/g/ml/tmp/g1-mm7I4yrQ
-export AC79_SDK="$base/sdk"
-export JIELI_TOOLCHAIN="$base/jieli-linux-toolchains-20260730.1"
-python3 audit.py ../../../g1/app/build/g1.elf ../../../g1/app/build/loader/loader.elf
+export AC79_SDK=/path/to/sdk
+export JIELI_TOOLCHAIN=/path/to/jieli-linux-toolchains-20260730.1
+export FM1_BSP=/path/to/felucca-bsp
+python3 audit.py /path/to/g1.elf /path/to/loader.elf
 sh diagnostic/build.sh
 sh diagnostic/build.sh --hmem
 ```
