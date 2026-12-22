@@ -52,6 +52,8 @@ the breakpoint area at core offset `0x80`. Treat it as inconclusive.
 
 ## Evidence and tools
 
+- [Hardware experiment plan](experiment-plan.md) — volatile launch, recovery
+  checkpoints and evidence required before a mapping test.
 - [HMEM, cache and controller registers](hmem.md) — addresses, cache-way
   reuse and reproducible inspection of the local SDK.
 - [SDK history](history.md) — what earlier public releases expose.
