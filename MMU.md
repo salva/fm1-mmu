@@ -763,6 +763,68 @@ from `reti`**. The accessors preserve the effective address and operands
 and provide a known retry site. No general fault-address register, precise
 instruction boundary or rollback of subsequent instructions is established.
 
+### What survives a delayed exception?
+
+**Later operations can commit.** [fault_state.c](monitor/fault_state.c)
+uses a separate SRAM vector that saves `reti`, `rete`, `retx`, `rets`,
+`psr` and all 16 GPRs. It samples four ETM branch trace slots before
+the first C call. The handler inspects the saved registers and a scratch
+word, acknowledges the fault and returns without repairing or retrying.
+The test leaves a long NOP region before returning to the caller.
+
+```asm
+r2 = [r0]      ; invalid load (store variant: [r0] = r1)
+               ; optionally csync and/or a variable number of NOPs
+r0 = r1        ; destroy effective address
+[r3] = r1      ; independent store to direct SRAM
+r2 += 1        ; consumes failed load result
+```
+
+For the load at `0x01C20206` from `0x01D33404`, without padding after
+the access, the handler found `r0=0x76543210`, the independent SRAM word
+already changed from `0x11111111` to `0x76543210`, and `r2=1` (zero
+plus one). With 32 intervening NOPs it found the original address in
+`r0`, the original SRAM word and `r2=0`. For the invalid store the
+target word remained unchanged but the following independent store
+still committed at zero gap. These are measurements **inside** the
+handler, not observations after `rti`.
+
+| Access | Immediate barrier | Saved `reti` minus site | Largest tested NOP gap still showing the later SRAM write |
+|---|---|---:|---:|
+| Load | none | 16 bytes | 5 |
+| Load | `csync` | 16 bytes | 4 |
+| Store | none | 24 bytes | 8 (10 did not; 9 not tested) |
+| Store | `csync` | 16 bytes | 4 |
+
+Each row covers gaps 0–8, 10, 12, 16 and 32. The offsets were stable
+within each row. Neither the offsets nor NOP counts are architectural
+guarantees. In particular, `csync` did not stop subsequent operations.
+The SDK counter enables (`DBG_CON` bits 0–2) read back in all seven
+nonzero combinations and did not suppress the zero-gap side effects.
+
+**Search for the original PC and virtual address.** `RETE` and `RETX`
+were zero. `RETS` pointed back to the caller. Moving the faulting
+instruction by 1, 7, 17 or 37 NOPs did not make an ETM slot track it.
+The probe also sampled `SR04`, `SR07`–`SR10`, `PCRS`, `EMU_MSG`, ETM
+control, the five `WP0` registers, core write-limit/AXI/peripheral MMU
+error fields, memory-mapped return registers, `JL_DBG->WR_LIMIT_ID` and
+`JL_SDR->DBG_ADR`. None identified the original address in this setup.
+Watchpoint registers were sampled as configured, not armed for this test.
+
+For each direction, accesses at offsets 4 and 124 of page 1640 with
+no gap produced identical results across all three 16-word views.
+Changing to page 3072 offset 4 or page 6145 offset 68 changed only
+code locations or PC-related values, not a field tracking the requested
+address. Each view is a separate replay, not an atomic 48-word sample.
+The experiment does not rule out undocumented state or other modes.
+
+Run `python3 verify_fault_state.py` from `monitor/` for 98 fault trials:
+24 address/view cases, eight placement changes, 52 timing cases and
+14 counter cases. All returned without resetting or changing the crash
+record. The driver prints observations so timing differences remain visible.
+View 0 reports cause, site, following PC, saved `reti/rete/retx/rets/psr`,
+`r0`, `r2`, scratch word, target word and four trace slots.
+
 ### Rearming the exception
 
 Clearing just `DBG_MSG` made it read zero, but `DBG_CON` bit 21 stayed
@@ -809,8 +871,9 @@ the last word of each page. All **34 exceptions** returned without
 a reset or change to the retained crash record.
 
 **VM feasibility:** controlled data accessors work. Arbitrary compiled
-pointer accesses remain unproven: a delayed exception could arrive after
-the address register changed or after a dependent operation. The NOPs
+pointer accesses remain unproven: the [state experiment](#what-survives-a-delayed-exception)
+observed address loss, dependent arithmetic and a committed independent
+store before handler inspection. Rewinding the PC alone cannot undo them. The NOPs
 are a test margin, not a guaranteed latency bound. A general OS also
 needs a policy for simultaneous faults, range exhaustion, backing I/O
 and context switching. This prototype does not demand-page instructions.
