@@ -1,4 +1,4 @@
-# MMU Lab FM-1 — FM-1_472000100
+# MMU Lab FM-1 — FM-1_472000101
 
 The monitor is a **persistent application** under the existing SPL. A normal
 restart returns to the monitor. Each experiment is transient and runs once.
@@ -19,12 +19,9 @@ requires `dialout`, grant your user access to that device after checking its
 identity, e.g. `sudo setfacl -m "u:$USER:rw" /dev/ttyACM0`. A per-device ACL
 expires on re-enumeration. No Python dependencies beyond the standard library.
 
-For **any image other than the exact compiled `hello.c`**, hold a piano note
-on the FM-1 through the transfer. Without a note the monitor discards the
-request with `HOLD_NOTE`. For example, `python3 lab.py hmem.c` reads the
-two undocumented HMEM words and `DBG_MSG`. These reads may fault or hang.
-Only run reviewed, trusted code: the key is a physical interlock, not a
-sandbox. Native experiments share the monitor's privileges and stack.
+The last block runs the experiment immediately without panel input.
+`python3 lab.py hmem.c` reads the two HMEM words and `DBG_MSG`.
+Native experiments share the monitor's privileges and stack.
 
 Write a C file including `probe.h` with `PROBE { ... }`, fill up to 16
 `uint32_t` words in `out`, and return their count. No libc or startup code.
@@ -41,7 +38,7 @@ returned, red error. The CDC client sends `?` for version/status, `H` for
 the CRC32 of physical flash `[0,0x4000)`, `C` for crash details. `B` plus
 eight hex digits each of length and CRC32 starts an upload. Each `D` line
 has eight hex offset digits and up to 64 bytes in lowercase hex. The last
-block triggers execution after size, ordering, CRC and key checks. No
+block triggers execution after size, ordering and CRC checks. No
 host-selected entry address. A stale transfer expires after five seconds.
 
 ## Build and recovery on the lab host
@@ -80,4 +77,29 @@ MIDI identity then returned `FM-1_472000100`. Boot-region CRC32 was
 `CACHE_CON=00004302`. The SRAM hello returned `464d3101 00000000 00000302`.
 Cache bit 14 differed between samples; these readings do not establish an
 MMU enable bit. Oversized, out-of-order and bad-CRC uploads were rejected;
-the boot checksum still matched. HMEM has not been read in this run.
+the boot checksum still matched. HMEM was not read in that run.
+
+### Monitor 0.1.1 — HMEM measurements
+
+The classic update to `FM-1_472000101` completed and the boot checksum
+remained `24495288`. With no note held, `hello.c`, `hmem.c`, `hmem.c`,
+`hello.c` all returned. Both HMEM reads gave `CON=0 PAGE_END=0 DBG_MSG=0`.
+These are live monitor readings, not hardware reset values.
+
+`python3 limits.py` compiles and runs `page_end.c` with one bit set at a
+time, then checks mixed patterns. The probe requires initial zero control,
+limit and debug status. It writes only the limit register, reads it back,
+restores it, then checks both HMEM registers and status. On this unit all
+37 trials completed with zero control and no reported fault, and all
+restorations read back zero. The measured mask was `00001fff`.
+
+| PAGE_END written | Read back |
+|---|---|
+| `00000001` through `00001000` (single bits) | unchanged |
+| `00002000` through `80000000` (single bits) | `00000000` |
+| `00000fff` / `00001fff` | `00000fff` / `00001fff` |
+| `00005555` / `0000aaaa` | `00001555` / `00000aaa` |
+| `0000ffff` | `00001fff` |
+
+This tests the limit field's readback, not whether accesses enforce it.
+No experiment wrote `HMEM.CON` or installed any translation.

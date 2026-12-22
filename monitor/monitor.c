@@ -7,7 +7,7 @@
 #define FELUCCA_OTA 1
 #define FELUCCA_USB_PRODUCT "MMU Lab FM-1"
 #define FELUCCA_USB_MANUFACTURER "G1"
-#define FELUCCA_ID "FM-1_472000100"
+#define FELUCCA_ID "FM-1_472000101"
 #define FM1_FLASH_WRITE_REGIONS(X) X(0xe0000u, 0xe5000u)
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 #include "fm1_time.h"
@@ -21,7 +21,6 @@
 #include "libc.c"
 #include "usb.c"
 #include "ota.c"
-#include "hello.h"
 
 extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[], _rt_load[];
 extern void isr_timer5(void);
@@ -106,10 +105,6 @@ static void run(void)
     uint32_t n = size, results[16] = {0};
     cancel(); /* No saved request to replay on a fault, disconnect or reboot. */
     if (~crc(~0u, slot, n) != expected) { reject("CRC"); return; }
-    if ((n != sizeof hello || memcmp(slot, hello, n)) && !fm1_in.notes) {
-        reject("HOLD_NOTE");
-        return;
-    }
     bar(YELLOW);
     memset(slot + n, 0, CAP - n);
     fm1_guard_pc_extend((uint32_t)slot + n);

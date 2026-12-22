@@ -10,6 +10,13 @@ diagnostic has only been built.
 
 ## Strongest lead
 
+**Measured on the FM-1:** `HMEM.PAGE_END` retains exactly bits 0–12
+with `CON=0` ([37 trials](monitor/README.md#monitor-011--hmem-measurements)).
+The header's “page number - 1” interpretation gives a maximum of 8,192
+pages. Dividing the larger SDK reservation (16,384 bytes) by this count
+gives two bytes per entry if it holds one full table. This independently
+supports the related-chip hypothesis; it does not measure bytes per page.
+
 The [related WL83 allocator](related.md#what-the-wl83-allocator-actually-does)
 uses a table of 16-bit entries and 128-byte pages. That gives a new
 interpretation of WL82's `0x1000 * 2`: **one entry per page**, rather than
@@ -108,10 +115,7 @@ value. The SDK prints the peripheral write ID even for a write-limit error
 `debug_init` and Felucca's `fm1_guard.h` clear debug state; a later reading
 can lose earlier faults.
 
-The next useful observation is a base snapshot followed by the optional
-HMEM variant under the same boot conditions. Record the board, boot path
-and raw values. If `PAGE_END` is `0xfff` or `0x1fff`, that would fit
-4,096 or 8,192 pages under the header's count-minus-one comment. Neither
-would prove page size. Zero status, a blank screen or an unchanged value
-cannot settle the question. The decisive result would be a controlled
+The live monitor reported zero control, page limit and fault status.
+The next unresolved question is which address window, if any, is translated.
+The decisive result would be a controlled
 change in backing storage at one fixed virtual address.

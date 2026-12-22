@@ -51,9 +51,7 @@ def experiment(source):
 
 
 def monitor():
-    hello = experiment(HERE / "hello.c")
-    (OUT / "hello.h").write_text("static const unsigned char hello[] = {" +
-                                ",".join(map(str, hello)) + "};\n")
+    OUT.mkdir(exist_ok=True)
     hw = BSP / "examples/hwtest"
     script = (hw / "app.ld").read_text()
     old = "ORIGIN = 0x01C00000, LENGTH = 0x6000"
@@ -87,7 +85,7 @@ def monitor():
     flash = fm1pkg.flash_image(bytes(app), fm1pkg.KEY)
     if len(flash) != 0x93000:
         raise ValueError("unexpected flash region")
-    package = fm1pkg.ufw(flash, ota, "FM-1_472000100")
+    package = fm1pkg.ufw(flash, ota, "FM-1_472000101")
     (OUT / "monitor.fwsc").write_bytes(package)
     print(f"app {len(app)} bytes, package SHA256 {hashlib.sha256(package).hexdigest()}")
 

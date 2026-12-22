@@ -40,7 +40,7 @@ def main():
           "Unexpected loader")
     monitor = OUT / "monitor.fwsc"
     product, logical = fm1_install.load_package(monitor, False)
-    check(product == "FM-1_472000100" and logical[0x93400:] == ota, "Unexpected package")
+    check(product == "FM-1_472000101" and logical[0x93400:] == ota, "Unexpected package")
     app = (OUT / "monitor.bin").read_bytes()
     image = logical[0x400:0x93400]
     check(validate(image).startswith(app), "Wrong monitor payload")
