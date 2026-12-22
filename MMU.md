@@ -140,6 +140,9 @@ The WL82 linker scripts reserve 8 KiB for flash execution or 16 KiB
 for SDRAM execution when `CONFIG_MMU_ENABLE` is **defined**, even as
 zero. The reservation neither initializes the entries nor turns on
 translation. A 16 KiB table does not require external SDRAM.
+**The 1 MiB span is an address limit, not a reliability guarantee.**
+Full-window reads can produce build-dependent mismatches. Verify the
+entire range with the target firmware build before relying on it.
 
 ### Two cores, one table
 
