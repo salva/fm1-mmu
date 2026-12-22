@@ -5,8 +5,8 @@ on Linux with `sh` and `awk`:
 
 ```sh
 cd repos/fm1-mmu/diagnostic
-sh build.sh          # build/base/app.bin (six registers; HMEM OFF)
-sh build.sh --hmem   # optional, separate build/hmem/app.bin (eight registers)
+sh build.sh          # build/base/app.bin (nine registers; HMEM OFF)
+sh build.sh --hmem   # optional, separate build/hmem/app.bin (eleven registers)
 ```
 
 Defaults: `JIELI_SDK=/home/salva/g/ml/tmp/g1-mm7I4yrQ/sdk`,
@@ -41,6 +41,9 @@ The screen stays fixed until reset. `HMEM OFF` means skipped, not disabled.
 | CACHE CON | CACHE_CON | 0x01EEE008 |
 | DC WAY | DCACHE_WAY | 0x01EEE00C |
 | IC WAY | ICACHE_WAY | 0x01EEE010 |
+| DBG EN | DBG_EN | 0x01EEE340 |
+| C0 CON | C0_CON | 0x01EEE000 |
+| C1 CON | C1_CON | 0x01EEE004 |
 | HMEM CON | HMEM.CON (opt-in) | 0x01EE0300 |
 | PAGE END | HMEM.PAGE_END (opt-in) | 0x01EE0304 |
 

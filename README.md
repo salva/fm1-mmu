@@ -26,6 +26,30 @@ WL83 has different registers; its initialization sequence does not apply
 directly. `CONFIG_MMU_ENABLE` is a **definedness** test in WL82's linker
 scripts (even defining it as `0` reserves space), not an initialization API.
 
+## What might switch translation on?
+
+**No confirmed WL82 CPU instruction, status flag or register bit yet.**
+The best lead is a shared memory-mapped hardware block rather than a
+per-core flag. The [WL83 initialization code](related.md#what-the-wl83-allocator-actually-does)
+sets bit 0 of `JL_MMU->CON` **after** installing the table bounds. That
+is evidence for WL83 only. WL82's register layout differs.
+
+| WL82 register | Evidence and interpretation |
+|---|---|
+| `HMEM.CON` `0x01EE0300` | Best candidate. No bit definitions found. Bit 0 is a hypothesis from WL83, not a verified WL82 enable. |
+| `HMEM.PAGE_END` `0x01EE0304` | Header: “page number - 1”. No adjacent table base field declared. |
+| `C0_CON` / `C1_CON` `0x01EEE000/4` | Bits 1 and 3 participate in holding/releasing a core (`cpu/wl82/debug.c:466–470`, Felucca `chip/fm1_cpu1.h:250–251`). No evidence for translation control. |
+| `CACHE_CON` `0x01EEE008` | Cache operations; no identified translation bit. |
+| `DBG_EN` `0x01EEE340` | Debug enables. `debug.c:1160–1161` sets bits 4–5 and 16–21 for bus errors, distinct from MMU status. |
+| `BANK_CON` / `BANK_NUM` | Declared per core by `asm/csfr.h:277–278`; no established relationship to HMEM. |
+
+`asm/irq.h` uses `ICFG` for interrupt masking. `asm/startup.h:22` defines
+`SYSCFG_VALUE 0x30`, but the SDK startup disassembly does not establish
+an MMU use for it. `PSR`, `ICFG` and the stack pointers appear in saved
+CPU context; their presence does not imply per-task translation. The
+`q32DSP_mpu` macro refers to an undeclared type in this header and aliases
+the breakpoint area at core offset `0x80`. Treat it as inconclusive.
+
 ## Evidence and tools
 
 - [HMEM, cache and controller registers](hmem.md) — addresses, cache-way

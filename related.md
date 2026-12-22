@@ -33,9 +33,18 @@ The Chinese [WL83 exception guide in source](https://github.com/tuoYunAI/tuoyun_
 The [WL83 CPU archive](https://github.com/tuoYunAI/tuoyun_jieli_ac792/blob/225b658097e22f012d3704a26a06baadde0da34e/sdk/cpu/wl83/liba/cpu.a)
 contains LLVM bitcode. This gives a stronger comparison than the headers:
 
+- `sbrk.c.o:mmu_memory_init` tests `JL_DMC->SDR_CON0` bit 0
+  ([DMC register map](https://github.com/tuoYunAI/tuoyun_jieli_ac792/blob/225b658097e22f012d3704a26a06baadde0da34e/sdk/include_lib/driver/cpu/wl83/asm/WL83.h)).
+  If set it passes `RAM_HEAP_BEGIN/END` to `pmalloc_init`, otherwise
+  `HEAP_BEGIN/END`. The first pair is internal SRAM in the SDRAM linker.
+  Both branches call `vmm_init_` with a **separate virtual window** starting
+  at `0x00400000`, length `(TLB_SIZE / 2) * 128`. This is a WL83 address only.
 - `vmalloc.c.o:vmm_init_` rounds the start up and end down to 128-byte
   boundaries. It sets the table bounds using `MMU_TAG_ADDR` and
   `MMU_TAG_ADDR + TLB_SIZE - 1`. These are **byte addresses** on WL83.
+  After these writes it reads `0x00ff0400` (`JL_MMU->CON`), ORs bit 0
+  and writes it back. This strongly suggests an enable flag on WL83.
+  `vmalloc_` calls `pmalloc()` and sets bit 15 in the resulting entry.
 - `vmem_get_phy_adr` indexes by `(address - virtual_start) >> 7`, loads
   a 16-bit entry and masks with `32767`. Debug metadata names the low
   15 bits `phy_adr` and the top bit `page_en`. The helper returns a page
@@ -60,10 +69,10 @@ Reproduce from this directory with `JIELI_TOOLCHAIN` set as in the README:
 rev=225b658097e22f012d3704a26a06baadde0da34e
 curl -fLsS "https://raw.githubusercontent.com/tuoYunAI/tuoyun_jieli_ac792/$rev/sdk/cpu/wl83/liba/cpu.a" -o wl83-cpu.a
 echo '2b230bb467287268ab8e0c3c704aa6203a4acbe54e5b9fe75f3fd2d559e572c6  wl83-cpu.a' | sha256sum -c -
-for member in vmalloc pmalloc heap_mmu; do
+for member in sbrk vmalloc pmalloc heap_mmu; do
   ar p wl83-cpu.a "$member.c.o" |
     "$JIELI_TOOLCHAIN/pi32v2/bin/clang" -target pi32v2 -x ir - -S -emit-llvm -o - |
-    grep -E '^define |@MMU_TAG_ADDR|name: "(phy_adr|page_en)"|shr .*32 .* 7,|shl i32 .* 7,|and i16 .*32767'
+    grep -E '^define |@MMU_TAG_ADDR|name: "(phy_adr|page_en)"|shr .*32 .* 7,|shl i32 .* 7,|and i16 .*32767|16647680|16712704|or i32 .* 1,|@pmalloc_init|@vmm_init_|or i16 .*32768'
 done
 ```
 

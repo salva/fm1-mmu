@@ -7,6 +7,9 @@
 
 #define CHECK(reg, addr) _Static_assert(corex2_sfr_base + offsetof(JL_TypeDef_corex2, reg) == addr, #reg)
 CHECK(DBG_MSG,         0x01eee244);
+CHECK(DBG_EN,          0x01eee340);
+CHECK(C0_CON,          0x01eee000);
+CHECK(C1_CON,          0x01eee004);
 CHECK(PRP_MMU_ERR_WID, 0x01eee378);
 CHECK(PRP_MMU_ERR_RID, 0x01eee37c);
 CHECK(CACHE_CON,       0x01eee008);
@@ -56,7 +59,7 @@ static int row(unsigned index, const char *label, uint32_t value)
     for (unsigned i = 0; i < 8; ++i)
         hex[i] = "0123456789ABCDEF"[(value >> (28 - i * 4)) & 15];
     hex[8] = 0;
-    unsigned y = 8 + index * 28;
+    unsigned y = 8 + index * 21;
     return text(6, y, label, 0x07ff) || text(140, y, hex, 0xffff);
 }
 
@@ -72,6 +75,9 @@ void fm1_cstart(void)
     uint32_t cache = regs->CACHE_CON;
     uint32_t dw = regs->DCACHE_WAY;
     uint32_t iw = regs->ICACHE_WAY;
+    uint32_t en = regs->DBG_EN;
+    uint32_t c0 = regs->C0_CON;
+    uint32_t c1 = regs->C1_CON;
 #if READ_HMEM
     const volatile JL_HMEM_TypeDef *hm = JL_HMEM;
     uint32_t con = hm->CON;
@@ -83,11 +89,13 @@ void fm1_cstart(void)
     while (fm1_lcd_init() || fm1_lcd_fill_rect(0, 0, 240, 240, 0) ||
            row(0, "DBG MSG", dbg) || row(1, "MMU WID", wid) ||
            row(2, "MMU RID", rid) || row(3, "CACHE CON", cache) ||
-           row(4, "DC WAY", dw) || row(5, "IC WAY", iw) ||
+            row(4, "DC WAY", dw) || row(5, "IC WAY", iw) ||
+            row(6, "DBG EN", en) || row(7, "C0 CON", c0) ||
+            row(8, "C1 CON", c1) ||
 #if READ_HMEM
-           row(6, "HMEM CON", con) || row(7, "PAGE END", end)
+            row(9, "HMEM CON", con) || row(10, "PAGE END", end)
 #else
-           text(6, 176, "HMEM OFF", 0xffe0)
+            text(6, 197, "HMEM OFF", 0xffe0)
 #endif
     ) fm1_wdt_feed();
     for (;;) {
