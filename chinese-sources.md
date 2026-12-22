@@ -45,6 +45,8 @@ regions to cores. On the FM-1, CPU0 used entries 4096–8191, and
 [both cores used entry 712](MMU.md#two-cores-one-table). The evidence
 supports a shared array with independent cached answers. The manual's
 two-table interpretation is not a suitable programming rule for the FM-1.
+The [direct table selection experiment](MMU.md#can-a-bit-select-a-private-table)
+also tested whether an undocumented bit could switch between these layouts.
 
 **New peripheral evidence.** The author's [memory notes](https://github.com/Wilddiscodog/fw-mini-sdk/blob/d54f033ec852b016cc7aebb996fb805931cf9d67/doc/chip-manual/cpu-mem.html#L74-L79)
 mark “HUSB EP≥1 DMA 仅 RAM0；EMI(LCD) DMA 可读 SDRAM” as measured:

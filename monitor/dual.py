@@ -9,7 +9,7 @@ from build import HERE, OUT, experiment
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("job", type=int, choices=range(6))
+    parser.add_argument("job", type=int, choices=range(7))
     parser.add_argument("mode", type=lambda s: int(s, 0), choices=[1, 17, 33, 49])
     parser.add_argument("--acl", action="store_true")
     parser.add_argument("--reset", action="store_true", help="watchdog reboot before CPU1 startup")
@@ -48,6 +48,11 @@ def main():
                 raise SystemExit("Watchdog did not reset the device")
         words = lab.upload(fd, image)
         print(*(f"{w:08x}" for w in words))
+        if args.job == 6:
+            if words != [2] + [0]*7 + [384, 0, 0, 384, 0, 0x01000002, 0, 0]:
+                raise SystemExit("Check bank trial, CON, END, attributes, CPU0/1 markers and restoration")
+            print("Both cores matched all 384 table lookups")
+            return
         if args.job == 5:
             if len(words) != 16 or words[0] != 2 or words[13:] != [0x01000002, 5, 6]:
                 raise SystemExit("Incomplete CPU1 residency test or failed restoration")

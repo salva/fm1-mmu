@@ -10,7 +10,7 @@
 #ifndef JOB
 #define JOB 0
 #endif
-_Static_assert((MODE & ~0x30u) == 1 && JOB <= 5, "test settings");
+_Static_assert((MODE & ~0x30u) == 1 && JOB <= 6, "test settings");
 #define REG(a) (*(volatile uint32_t *)(a))
 #define SYNC() __asm__ volatile("csync" ::: "memory")
 #define C1 REG(0x01eee004)
@@ -27,6 +27,9 @@ _Static_assert((MODE & ~0x30u) == 1 && JOB <= 5, "test settings");
 #define V REG(0x01d00000 + 712*128)
 extern void fm1_cpu1_entry(void);
 static volatile unsigned ready, request, done, result;
+#if JOB == 6
+static volatile unsigned lookup;
+#endif
 
 #if JOB == 5
 #define CPU1_RESIDENCY
@@ -58,6 +61,8 @@ void __attribute__((noreturn, used)) fm1_cpu1_main(void)
         SYNC();
 #if JOB == 5
         measure_worker();
+#elif JOB == 6
+        result = REG(lookup);
 #else
         if (cmd == 3) {
             PTE = 0x1b00;
@@ -94,6 +99,64 @@ static int send(unsigned cmd)
     return wait_for(&done, cmd);
 }
 
+#if JOB == 6
+/* Distinguish shared, +4 KiB and +8 KiB table bases without writing
+ * through any candidate translation. Use a new VPN on every trial. */
+static void banks(uint32_t *out)
+{
+    volatile uint16_t *table = (volatile uint16_t *)0x01c00000;
+    volatile uint32_t *c = (volatile uint32_t *)0x01c52000;
+    unsigned old_c = *c;
+    A = 0xaa; B = 0xbb; *c = 0xcc;
+    for (unsigned i = 1; i <= 10; i++) out[i] = 0;
+    for (unsigned n = 0; n < 384; n++) {
+        unsigned k = n % 64, page = 1024 + n;
+        unsigned con = MODE, end = (2048u << (n / 128)) - 1, attr = 0;
+        if (k < 32) con |= 1u << k;
+        else if (k < 51) end |= 1u << (k - 19);
+        else if (k < 59) attr = (k - 51) << 13;
+        else if (k == 59) con |= 0xffffffce;
+        else if (k == 60) end |= 0xffffe000;
+        else if (k == 61) { con |= 0xffffffce; end |= 0xffffe000; attr = 0xe000; }
+        /* Positive controls: explicitly address the two higher entries. */
+        unsigned offset = k == 62 ? 2048 : k == 63 ? 4096 : 0;
+        if (offset) end = 8191;
+        unsigned expected = k == 62 ? 0xbb : k == 63 ? 0xcc : 0xaa;
+        volatile uint16_t *p = table + page;
+        unsigned x = p[0], y = p[2048], z = p[4096];
+        p[0] = 0x1900 | attr; p[2048] = 0x1b00; p[4096] = 0x1a40;
+        lookup = 0x01d00000 + (page + offset)*128;
+        SYNC();
+        END = end;
+        SYNC();
+        CON = con;
+        SYNC();
+        unsigned mismatch = CON != (con & 0x31) || END != (end & 8191);
+        unsigned first = 0;
+        if (!(n & 64)) first = REG(lookup);
+        int ok = send(n+1);
+        if (ok && (n & 64)) first = REG(lookup);
+        SYNC();
+        CON = 0;
+        SYNC();
+        END = 0;
+        SYNC();
+        p[0] = x; p[2048] = y; p[4096] = z;
+        SYNC();
+        if (!ok || mismatch || first != expected || result != expected ||
+            p[0] != x || p[2048] != y || p[4096] != z) {
+            out[1] = n+1; out[2] = con; out[3] = end; out[4] = attr;
+            out[5] = first; out[6] = result; out[7] = mismatch;
+            break;
+        }
+        out[8]++;
+    }
+    *c = old_c;
+    SYNC();
+    out[9] = *c != old_c;
+}
+#endif
+
 PROBE {
     if (CON || END || DBG || C1 != 0x01000002 || (LOCK & 1)) return 0;
     volatile uint32_t *pc = (volatile uint32_t *)0x01eee380;
@@ -128,6 +191,8 @@ PROBE {
     if (!running || DBG || JOB == 0) goto finish;
 #if JOB == 5
     if (!send(5)) goto finish;
+#elif JOB == 6
+    banks(out);
 #else
     A = 0xaa; B = 0xbb;
     END = 712;

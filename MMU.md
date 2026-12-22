@@ -424,6 +424,37 @@ tested mapping. This demonstrates **independent translation state with
 a common table**, not two independently programmable address spaces.
 The accesses here were serialized; ordering of simultaneous edits is unknown.
 
+#### Can a bit select a private table?
+
+The [AC7912BB community manual](chinese-sources.md) suggests an 8 KiB
+table per core. Job 6 tests that interpretation and a 4 KiB variant.
+For a fresh virtual page `p` it installs three valid entries:
+
+| Index from `0x01C00000` | Hypothetical table base for page `p` | Frame | Marker |
+|---|---|---|---|
+| `p` | `0x01C00000` | `0x01C48000` | `AA` |
+| `p + 2048` | `0x01C01000` | `0x01C58000` | `BB` |
+| `p + 4096` | `0x01C02000` | `0x01C52000` | `CC` |
+
+CPU0 programs HMEM while CPU1 is running. Both load the same virtual
+word, with no intervening edit. Each run uses pages 1024–1407 once
+each, avoiding stale translations. For each of the four permission
+modes, three inclusive limits (2047, 4095, 8191) and both core orders:
+
+- 32 trials OR one `CON` bit into the mode (bit 0 is the baseline).
+- 19 trials add one `PAGE_END` bit from 13 through 31.
+- Eight trials vary entry bits 15:13 through every combination.
+- Three trials set all unknown `CON` bits, all high `PAGE_END` bits,
+  or both sets together with all three high entry bits.
+- Two controls explicitly load `p + 2048` and `p + 4096` with limit 8191.
+
+Both cores returned `AA` in **1,488 paired trials**, and the expected
+`BB` or `CC` in **48 paired controls**. Readback matched masks `0x31`
+and `0x1FFF`. Thus CPU1 can use the upper half as ordinary entries;
+none of these settings selected it as a private table. This tests
+data loads after CPU0 configuration, not CPU1-local configuration,
+startup-latched options, arbitrary bit sequences or store-only routing.
+
 #### CPU1 eviction thresholds
 
 Job 5 runs the [same residency loop](monitor/residency.c) on CPU1 while
@@ -698,6 +729,9 @@ python3 dual.py 4 1 --reset --acl     # CPU1 primes, CPU0 edits live
 python3 dual.py 3 0x21 --reset --acl  # CPU0 primes, CPU1 edits live
 python3 dual.py 5 1 --reset --acl     # CPU1 eviction distances
 python3 dual.py 5 0x31 --reset --acl  # repeat with both table writers enabled
+for mode in 1 0x11 0x21 0x31; do
+    python3 dual.py 6 "$mode" --reset --acl || break  # shared vs private tables
+done
 ```
 
 Job 0 checks startup and shutdown. Job 3 with `0x01` or `0x11` is a
