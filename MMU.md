@@ -810,6 +810,11 @@ control, the five `WP0` registers, core write-limit/AXI/peripheral MMU
 error fields, memory-mapped return registers, `JL_DBG->WR_LIMIT_ID` and
 `JL_SDR->DBG_ADR`. None identified the original address in this setup.
 Watchpoint registers were sampled as configured, not armed for this test.
+The [armed ETM follow-up](exception-sources.md#hardware-results) then
+confirmed that a selected virtual range can be detected even on an
+invalid lookup. It did not yield an exact access PC or address. See also
+the [Chinese guide's example](exception-sources.md#what-reti-and-the-trace-actually-report)
+of an exception delivered after a function call.
 
 For each direction, accesses at offsets 4 and 124 of page 1640 with
 no gap produced identical results across all three 16-word views.

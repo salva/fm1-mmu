@@ -11,6 +11,8 @@ for the table format, translation caching, recovery and limitations.
 The [one-frame demand pager](MMU.md#a-working-one-frame-pager) demonstrates
 CPU0 exception return, explicit retry, dirty notifications and eviction.
 Run `python3 verify_pager.py` from `monitor/` with the lab monitor attached.
+For [JieLi exception documentation, SDK comparisons and armed ETM
+watchpoints](exception-sources.md), see also `monitor/verify_watch.py`.
 Run `python3 verify_map.py` in `monitor/` on the instrument running the
 [USB lab monitor](monitor/README.md). G1 itself uses the table space.
 
